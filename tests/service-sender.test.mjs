@@ -71,3 +71,20 @@ test('human reply delivery receipt carries the workbench command id',async t=>{
  assert.equal(intent.status,'sent_confirmed');
  assert.equal(intent.receipt.status,'送达');
 });
+
+test('operator can follow up on their last outgoing message with a bound command',async t=>{
+ const f=await fixture(t);
+ const previous=snap([msg('想做策划'),msg('您好','outgoing')]);
+ const commandId='operator-followup';
+ await f.store.transaction(s=>{
+   const c=s.conversations.c1;
+   c.knownOutboundContents=['您好'];
+   ingestSnapshot(s,previous,config,1001);
+   c.human_handoff=true;
+   c.humanReply={id:commandId,text:plan.text,fingerprint:c.fingerprint};
+ });
+ f.browser.poll=async()=>f.sends?snap([...previous.detail.messages,msg(plan.text,'outgoing')]):previous;
+ const fingerprint=f.store.snapshot().conversations.c1.fingerprint;
+ await executeServicePlan({...f,config,conversationId:'c1',fingerprint,plan:{...plan,messageId:'HUMAN',humanReply:true,commandId},clock:()=>2000,delay:async()=>{}});
+ assert.equal(f.sends,1);
+});

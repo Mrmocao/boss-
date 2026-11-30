@@ -6,7 +6,7 @@ const sourceLabels={chat:'候选人来信',candidate_message:'候选人来信',p
 
 export function conversationAssessment(c,job){
   const rows=[];
-  const add=(label,value,requirement='',fact)=>rows.push({label,value:value||'待核实',requirement,
+  const add=(label,value,requirement='',fact,verdict)=>rows.push({label,verdict,value:value||'待核实',requirement,
     evidence:fact?.quote?[(sourceLabels[fact.source]||'资料原文'),fact.quote].join(' · '):''});
   const analysis=c.analysis||{};
   const facts=analysis.portfolioFacts;
@@ -18,28 +18,46 @@ export function conversationAssessment(c,job){
   if(stage==='waiting_clarification')conclusion='等待补充资料';
   if(job?.status==='manual_portfolio'||facts){
     const portfolio=job?.status==='manual_portfolio'?job:null;
-    add('学历',facts?.level?.value,portfolio?.education?.join('、'),facts?.level);
-    add('毕业届别',facts?.year?.value,portfolio?.cohort&&portfolio.cohort+' 届',facts?.year);
-    add('学籍',facts?.enrollment?.value,portfolio?'在读':'',facts?.enrollment);
-    if(facts?.grade)add('年级',facts.grade.value,portfolio?.blockedGrades?.length?'排除'+portfolio.blockedGrades.join('、'):'',facts.grade);
-    let majorRequirement='按岗位专业名单核验';
-    if(portfolio?.majors&&facts?.major)majorRequirement=portfolio.majors.includes(facts.major.value)?'在接受名单内':'名单外，需核对专业方向';
-    add('专业',facts?.major?.value,majorRequirement,facts?.major);
+    const compare=(value,accepted)=>value&&accepted?.length?(accepted.includes(value)?'达标':'不达标'):'待核实';
+    const level=facts?.level?.value;
+    const normalized={大学本科:'本科',大学专科:'专科',硕士研究生:'硕士',博士研究生:'博士'}[level]||level;
+    const knownLevel=['小学','初中','中专','中职','职高','高中','大专','专科','本科','硕士','博士'].includes(normalized);
+    add('学历',level,portfolio?.education?.join('、'),facts?.level,knownLevel?compare(normalized,portfolio?.education):'待核实');
+    add('毕业届别',facts?.year?.value,portfolio?.cohort&&portfolio.cohort+' 届',facts?.year,compare(facts?.year?.value,portfolio?.cohort?[portfolio.cohort]:[]));
+    add('学籍',facts?.enrollment?.value,portfolio?'在读':'',facts?.enrollment,compare(facts?.enrollment?.value,portfolio?['在读']:[]));
+    if(portfolio?.blockedGrades?.length||facts?.grade){
+      const grade=facts?.grade?.value;
+      add('年级',grade,portfolio?.blockedGrades?.length?'排除'+portfolio.blockedGrades.join('、'):'',facts?.grade,
+        grade&&portfolio?(portfolio.blockedGrades.includes(grade)?'不达标':'达标'):'待核实');
+    }
+    const major=facts?.major?.value;
+    let majorVerdict='待核实';
+    if(major&&portfolio?.majors)majorVerdict=portfolio.majors.includes(major)?'达标':facts.majorType?.quote?.includes(major)?'不达标':'需复核';
+    add('专业',major,portfolio?.majors?.join('、'),facts?.major,majorVerdict);
     if(portfolio?.majors&&portfolio.education&&portfolio.blockedGrades&&facts)conclusion='按当前要求：'+stepLabels[screenPortfolio(portfolio,facts,c.clarificationCount>0).step];
   }else if(job?.status==='dynamic'||analysis.matches?.length){
     if(analysis.matches?.length)conclusion='已命中岗位规则';
-    for(const m of analysis.matches||[]){
-      const rule=job?.flow?.rules?.find(r=>r.id===m.id);
-      add('规则依据',m.quote,rule?.condition||'',m);
+    for(const rule of job?.flow?.rules||[]){
+      const match=analysis.matches?.find(m=>m.id===rule.id);
+      add('流程条件',match?.quote,rule.condition,match,match?'已命中':'待核实');
     }
     if(result?.reason&&!rows.length)add('匹配条件',result.reason);
   }else{
-    const records=analysis.education?.length?analysis.education:result?.evidence||[];
-    for(const e of records.filter(e=>e?.level||e?.major)){
+    const records=(analysis.education?.length?analysis.education:result?.evidence||[]).filter(e=>e?.level||e?.major);
+    for(const e of records.length?records:[{}]){
       const stage={graduated:'已毕业',senior:'本科大四',other:'其他阶段'}[e.stage];
-      add('教育经历',[e.level==='unknown'?'':e.level,e.major,stage].filter(Boolean).join(' · '),job?.education?.join('、'),e);
+      const level=e.level==='unknown'?'':e.level;
+      if(job?.education){
+        add('学历',level,job.education.join('、'),e,level?(job.education.includes(level)?'达标':'不达标'):'待核实');
+        add('学业阶段',stage,job.senior?'已毕业或本科大四':'已毕业',e.stageEvidence,
+          stage?(e.stage==='graduated'||(e.stage==='senior'&&job.senior)?'达标':'不达标'):'待核实');
+        const allowed=job.majors||[],excluded=job.excluded||[];
+        const requirement=[allowed.join('、'),excluded.length?'排除'+excluded.join('、'):''].filter(Boolean).join('；');
+        if(requirement)add('专业',e.major,requirement,e,!e.major?'待核实':excluded.includes(e.major)?'不达标':!allowed.length||allowed.includes(e.major)?'达标':'需复核');
+      }else if(level||e.major)add('教育经历',[level,e.major,stage].filter(Boolean).join(' · '),'',e);
     }
-    if(job?.intent||analysis.intent?.value==='yes')add('岗位意向',{yes:'已明确',no:'不匹配'}[analysis.intent?.value],job?.intent,analysis.intent);
+    if(job?.intent||analysis.intent?.value==='yes')add('岗位意向',{yes:'已明确',no:'不匹配'}[analysis.intent?.value],job?.intent,analysis.intent,
+      {yes:'达标',no:'不达标'}[analysis.intent?.value]||'待核实');
   }
   if(Array.isArray(education)&&education.length&&!rows.some(row=>row.label==='教育经历'))
     add('在线教育记录',education.join('；'));

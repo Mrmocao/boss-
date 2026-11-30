@@ -20,6 +20,24 @@ import {jobProfilesPath,readJobProfiles,saveJobProfiles} from './job-settings.mj
 import {listAccounts,addAccount,updateAccount,launchAccount,prepareNewAccount,refreshAndSaveAccount} from './account-manager.mjs';
 import {composeRecruiterReply} from './recruiter-reply.mjs';
 import {conversationAssessment} from './conversation-assessment.mjs';
+function threadMessages(messages=[], receipts=[]){
+  const sources=new Map();
+  for(const receipt of receipts){
+    if(receipt.status!=='sent_confirmed'||!receipt.text)continue;
+    const source=receipt.messageId==='HUMAN'?'human':receipt.replySource==='llm'?'ai':null;
+    sources.set(receipt.text,sources.has(receipt.text)?null:source);
+  }
+  const outgoing=new Set();
+  for(const message of messages){
+    if(message.direction!=='outgoing')continue;
+    if(outgoing.has(message.text))sources.delete(message.text);
+    outgoing.add(message.text);
+  }
+  return messages.slice(-15).map(m=>{
+    const source=m.direction==='outgoing'&&sources.get(m.text);
+    return {direction:m.direction,text:m.text||m.displayText,observedTime:m.observedTime,...(source?{replySource:source}:{})};
+  });
+}
 export function buildDashboardPayload(state,status,jobs=[]){
   const expiry=state?.runtime?.capabilities?.assessmentExpiresAt;
   const expired=!!expiry&&Date.parse(expiry)<=Date.now()+60000;
@@ -27,13 +45,14 @@ export function buildDashboardPayload(state,status,jobs=[]){
   const accountId=state?.runtime?.profile||'company-2';
   const operations=buildOperations(state,{accountId});
   const statsById=new Map(operations.conversations.map(c=>[c.id,c]));
+  const receiptsByConversation=Map.groupBy(Object.values(state?.sentIntents||{}),intent=>intent.conversationId);
   const conversations=Object.values(state?.conversations||{}).filter(c=>c.admitted!==false).map(c=>({
     assessmentDetail:conversationAssessment(c,jobs.find(job=>job.acceptedTitles.includes(c.jobTitle))),
     ...statsById.get(c.id),recent:isRecentRow(c.row,recentConfig,Date.now(),c),
     id:c.id,conversationRef:conversationRef(accountId,c.id),name:c.name,jobTitle:c.jobTitle,status:c.status,humanHandoff:!!c.human_handoff,
     handoff:{...c.handoff,reason:c.handoff?.reason||c.handoffReason,autoReviewAt:c.human_handoff&&state.runtime?.handoffAutoResumeEnabled?handoffReviewAt(c,state.runtime):null},fingerprint:c.fingerprint,quietUntil:c.pendingAt?c.pendingAt+30000:null,
     clarificationCount:Number(c.clarificationCount)||0,lastMessage:(c.messages||[]).findLast(m=>['incoming','outgoing','unknown'].includes(m.direction))||null,
-    messages:(c.messages||[]).slice(-15).map(m=>({direction:m.direction,text:m.text||m.displayText,observedTime:m.observedTime})),
+    messages:threadMessages(c.messages,receiptsByConversation.get(c.id)),
     draft:c.draft||null,summary:c.summary||null,screening:c.screening||null,workflow:c.workflow||null,
     lastOutbound:c.lastOutbound||null,submission:c.submission?{materialsReceived:c.submission.materialsReceived,contentGraded:false,sender:c.submission.sender,attachments:c.submission.attachments.map(f=>({name:f.name,role:f.role,bytes:f.bytes}))}:null
   }));

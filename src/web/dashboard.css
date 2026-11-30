@@ -284,7 +284,7 @@ details > summary { padding: 4px 0; }
 .contact-job { font-size: 12px; color: var(--text-secondary); }
 .contact-title time { flex: none; margin-left: auto; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .contact-preview { display: block; margin-top: 5px; font-size: 13px; color: var(--text-muted); }
-.contact-alert { margin-right: 6px; color: var(--warning); }
+.contact-alert { margin-right: 6px; color: var(--danger); font-weight: 600; }
 .inbox .pagination { border-top: 1px solid var(--line); padding: 10px 16px; }
 .thread-head { flex: none; max-height: 48%; overflow: auto; border-bottom: 1px solid var(--line); padding: 20px clamp(16px,2.3vw,36px) 10px; overflow-wrap: anywhere; }
 .thread-identity { display: flex; gap: 16px; align-items: baseline; }
@@ -317,6 +317,16 @@ details > summary { padding: 4px 0; }
 .thread-back { display: none; }
 .inbox-extras { margin-top: 14px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; }
 @media (max-width:760px) {
+.thread-input { width: 100%; min-height: 48px; height: 58px; resize: vertical; }
+.thread-actions { margin-top: 6px; gap: 8px; }
+.thread-actions .sub { margin-right: auto; }
+.reply-origin { margin-left: 6px; padding: 1px 6px; border-radius: 4px; color: var(--primary-hover); background: var(--primary-soft); }
+.criteria-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 8px 24px; margin: 12px 0; }
+.criterion { display: grid; grid-template-columns: minmax(0,1fr) auto; align-content: start; column-gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.criterion p,.criterion-rule { grid-column: 1/-1; margin: 2px 0 0; color: var(--text-muted); font-size: 12px; }
+.criterion-result { font-size: 12px; color: var(--text-muted); }
+.criterion-result[data-verdict="不达标"] { color: var(--danger); }
+.criterion-result[data-verdict="达标"],.criterion-result[data-verdict="已命中"] { color: var(--primary-hover); }
   .inbox { display: flex; height: max(480px,72dvh); }
   .inbox-list, .inbox-thread { width: 100%; }
   .inbox-list { border-right: 0; }

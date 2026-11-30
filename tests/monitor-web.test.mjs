@@ -29,3 +29,14 @@ test('portfolio detail compares verified facts with the selected job and shows t
   assert.equal(detail().assessmentDetail.reason,null);
   assert.doesNotMatch(detail().summaryPreview,/待处理/);
 });
+
+test('message tags require a confirmed, unambiguous receipt in the same conversation',()=>{
+  const outgoing=text=>({direction:'outgoing',text});
+  const messages=['模型生成','工作台人工','重复','重复','未知','仅排队'].map(outgoing);
+  const intent=(text,extra)=>({conversationId:'c',text,status:'sent_confirmed',replySource:'llm',...extra});
+  const sentIntents=[intent('模型生成'),intent('工作台人工',{messageId:'HUMAN'}),intent('重复'),
+    intent('未知',{conversationId:'other'}),intent('仅排队',{status:'prepared'})];
+  const state={conversations:{c:{id:'c',messages}},sentIntents};
+  const thread=buildDashboardPayload(state,{}).conversations[0];
+  assert.deepEqual(thread.messages.map(m=>m.replySource),['ai','human',undefined,undefined,undefined,undefined]);
+});

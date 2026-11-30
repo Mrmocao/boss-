@@ -58,8 +58,10 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     const s=store.snapshot(),c=s.conversations[conversationId];
     if(!c||!c.admitted||s.controls.paused||s.controls.stopRequested||s.runtime.humanActive||c.needsDetail||c.fingerprint!==fingerprint)fail('CONTEXT_CHANGED');
     if(c.human_handoff&&!plan.humanReply)fail('HUMAN_HANDOFF');
-    if(clock()-(c.lastInboundObservedAt??c.pendingAt??clock())<Math.max(30000,config.debounceMs||0))fail('QUIET_PERIOD_PENDING');
-    if((c.messages||[]).findLast(m=>['incoming','outgoing','unknown'].includes(m.direction))?.direction!=='incoming'&&!(plan.messageId==='S7'&&c.pendingAttachmentGuidance)&&!(plan.messageId==='S3'&&plan.delivery==='file'&&c.pendingAssessment?.fileIntentId===plan.fileIntentId&&c.pendingAssessment?.fingerprint===fingerprint))fail('WAITING_FOR_PEER');
+    const manual=c.human_handoff&&plan.humanReply&&plan.messageId==='HUMAN'&&!!plan.commandId
+      &&c.humanReply?.id===plan.commandId&&c.humanReply?.text===plan.text&&c.humanReply?.fingerprint===fingerprint;
+    if(!manual&&clock()-(c.lastInboundObservedAt??c.pendingAt??clock())<Math.max(30000,config.debounceMs||0))fail('QUIET_PERIOD_PENDING');
+    if(!manual&&(c.messages||[]).findLast(m=>['incoming','outgoing','unknown'].includes(m.direction))?.direction!=='incoming'&&!(plan.messageId==='S7'&&c.pendingAttachmentGuidance)&&!(plan.messageId==='S3'&&plan.delivery==='file'&&c.pendingAssessment?.fileIntentId===plan.fileIntentId&&c.pendingAssessment?.fingerprint===fingerprint))fail('WAITING_FOR_PEER');
     return c;
   };
   let c=check();

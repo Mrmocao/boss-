@@ -377,7 +377,6 @@ export async function runMonitor({once = false, root = monitorRoot, config,
               await store.transaction(s => applyModelResult(s, c.id, c.fingerprint, result));
           }
           if(config.mode==='automatic')for(const c of Object.values(store.snapshot().conversations).filter(c=>c.human_handoff&&c.humanReply)) {
-            if(Date.now()-(c.lastInboundObservedAt||Date.now())<config.debounceMs)continue;
             try {
               if(snapshot.selectedRow?.domRowId!==c.id)snapshot=await browser.openConversation(c);
               const plan={type:'send',messageId:'HUMAN',humanReply:true,commandId:c.humanReply.id,text:c.humanReply.text,nextStage:c.workflow?.stage||'screening'};

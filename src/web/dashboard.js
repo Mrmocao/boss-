@@ -102,19 +102,80 @@ function renderList(){
  renderDetail(visible.find(c=>c.key===lastSelection));
 }
 let detailKey=null,detailVersion=null;
+const composerBusy=new Set();
+function refreshComposer(footer,c){
+ const input=footer.querySelector('textarea');
+ const controls=footer.querySelector('.thread-actions');
+ const queued=!!c.handoff?.replyQueued;
+ const busy=composerBusy.has(c.key);
+ const paused=data?.status?.runtime?.health==='paused';
+ input.readOnly=!c.humanHandoff||queued||busy;
+ input.placeholder=c.humanHandoff?'输入给候选人的回复':'点击「人工接管」后，在此回复';
+ const active=c.humanHandoff;
+ const submit=action(active?(queued?'回复已排队':'发送人工回复'):'人工接管',async()=>{
+   if(composerBusy.has(c.key))return;
+   const body=input.value.trim();
+   if(active&&!body)return;
+   composerBusy.add(c.key);
+   input.readOnly=true;
+   try{
+     const receipt=active?await command('human-reply',c,{text:body,fingerprint:c.fingerprint}):await command('takeover',c);
+     if(receipt?.ok&&active){
+       drafts.delete(c.key);
+       draftReports.delete(c.key);
+       input.value='';
+     }
+   }finally{
+     composerBusy.delete(c.key);
+     detailVersion=null;
+     await refresh();
+     if(!active&&detailKey===c.key)$('detail').querySelector('textarea')?.focus();
+   }
+ },true);
+ submit.disabled=busy||queued||(active&&(paused||!input.value.trim()||!c.fingerprint));
+ const hint=text('span',paused?'账号监控已暂停，恢复监控后可发送':queued?'已排队，等待发送回执':active?'人工沟通中':'自动沟通中','sub');
+ controls.replaceChildren(hint);
+ if(active){
+   const resume=action('恢复自动',async()=>{
+     await command('resume-conversation',c);
+     await refresh();
+   });
+   resume.disabled=queued||busy||!!input.value.trim();
+   controls.append(resume);
+ }
+ controls.append(submit);
+ input.oninput=()=>{
+   draftInput(c,input.value);
+   submit.disabled=paused||!input.value.trim()||!c.fingerprint;
+   if(active)controls.children[1].disabled=!!input.value.trim();
+ };
+}
+function createComposer(c){
+ const footer=text('div','','thread-footer');
+ const input=document.createElement('textarea');
+ input.className='thread-input';
+ input.maxLength=1500;
+ input.setAttribute('aria-label','回复 '+c.name);
+ input.value=drafts.get(c.key)||'';
+ footer.append(input,text('div','','thread-actions'));
+ return footer;
+}
 function renderDetail(c){
  const pane=$('detail');
- const version=JSON.stringify(c);
+ const version=JSON.stringify([c,data?.status?.runtime?.health]);
  if(version===detailVersion)return;
  const prior=pane.querySelector('.history');
  const same=c&&detailKey===c.key;
  const scroll=prior?.scrollTop||0;
  const atEnd=!prior||prior.scrollHeight-prior.clientHeight-scroll<12;
+ const headScroll=same?pane.querySelector('.thread-head')?.scrollTop:0;
+ const openRules=same?Array.from(pane.querySelectorAll('.criterion-rule')).map(d=>d.open):[];
  const expanded=same&&pane.querySelector('.screening-notes')?.open;
  const focusClass=same&&pane.contains(document.activeElement)?document.activeElement.className:null;
  detailKey=c?.key;
  detailVersion=version;
- pane.replaceChildren();
+ const footer=same?pane.querySelector('.thread-footer'):null;
+ for(const child of Array.from(pane.children))if(child!==footer)child.remove();
  if(!c){pane.append(text('p','选择一条会话查看消息','empty'));return;}
  const header=text('div','','thread-head');
  const back=text('button','‹ 返回列表','thread-back');
@@ -134,6 +195,26 @@ function renderDetail(c){
    const reason=text('div','','thread-reason');
    reason.append(text('strong','人工介入原因'),text('span',assessment.reason));
    header.append(reason);
+ }
+ const criteria=rows.filter(row=>row.requirement&&row.verdict);
+ if(criteria.length){
+   const comparison=text('div','','criteria-list');
+   for(const row of criteria){
+     const line=text('div','','criterion');
+     const value=text('span','','criterion-value');
+     value.append(text('strong',row.label),document.createTextNode(' · '+row.value));
+     const result=text('span',row.verdict,'criterion-result');
+     result.dataset.verdict=row.verdict;
+     line.append(value,result);
+     if(row.requirement.length>38){
+       const requirement=text('details','','criterion-rule');
+       requirement.append(text('summary','查看岗位要求'),text('p',row.requirement));
+       line.append(requirement);
+     }else line.append(text('p','岗位要求 · '+row.requirement));
+     comparison.append(line);
+   }
+   comparison.querySelectorAll('.criterion-rule').forEach((d,i)=>{d.open=!!openRules[i];});
+   header.append(comparison);
  }
  const notes=text('details','','screening-notes');
  notes.open=!!expanded;
@@ -160,17 +241,19 @@ function renderDetail(c){
    const direction=['incoming','outgoing'].includes(m.direction)?m.direction:'system';
    const item=text('div','','thread-message '+direction);
    const label=direction==='incoming'?c.name:direction==='outgoing'?'招聘方':'平台提示';
-   item.append(text('small',[label,m.observedTime].filter(Boolean).join(' · ')),text('p',m.text||'非文本消息','message-body'));
+   const meta=text('small',[label,m.observedTime].filter(Boolean).join(' · '));
+   if(direction==='outgoing'&&m.replySource)meta.append(text('span',m.replySource==='ai'?'AI回复':'人工回复','reply-origin'));
+   item.append(meta,text('p',m.text||'非文本消息','message-body'));
    history.append(item);
  }
  if(!history.childElementCount)history.append(text('p','暂未读取到聊天记录','empty'));
- const footer=text('div','','thread-footer');
- if(c.draft)footer.append(text('div','本地草稿 · '+c.draft,'text'));
- const controls=text('div','','thread-actions');
- controls.append(text('span',c.quietUntil>Date.now()?'正在合并近期来信':c.humanHandoff?'当前由人工处理':'','sub'));
- controls.append(action(c.humanHandoff?'打开人工处理区':'人工接管',()=>c.humanHandoff?showPage('handoff'):command('takeover',c)));
- footer.append(controls);
- pane.append(header,history,footer);
+ const composer=footer||createComposer(c);
+ if(!footer)pane.append(composer);
+ refreshComposer(composer,c);
+ pane.insertBefore(header,composer);
+ pane.insertBefore(history,composer);
+ if(c.draft)notes.append(text('p','本地草稿 · '+c.draft,'sub'));
+ header.scrollTop=headScroll||0;
  history.scrollTop=same&&!atEnd?scroll:history.scrollHeight;
  if(typeof focusClass==='string'&&focusClass)Array.from(pane.querySelectorAll('summary,button,[tabindex]')).find(el=>el.className===focusClass)?.focus({preventScroll:true});
 }
