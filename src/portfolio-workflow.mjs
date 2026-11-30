@@ -21,7 +21,7 @@ export function portfolioTemplates(prompt) {
 // BOSS renders education dates and the graduation cohort outside the degree line.
 export function portfolioSources(candidate, context) {
   const badges=(candidate?.summaryText||'').split(/\r?\n/).map(s=>s.trim())
-    .filter(s=>/^(?:20)?\d{2}(?:年应届生?|届(?:应届)?(?:毕业)?生?)$|^(?:大[一二三四]|研[一二三]|在读|已毕业)$/.test(s));
+    .filter(s=>/^(?:20)?\d{2}(?:年(?:应届生?|毕业)|届(?:应届)?(?:毕业)?生?)$|^(?:大[一二三四]|研[一二三]|在读|已毕业)$/.test(s));
   const periods=(candidate?.profileText||'').split(/\r?\n/).map(s=>s.trim())
     .filter(s=>/^(?:19|20)\d{2}\s*[-至—]\s*(?:19|20)\d{2}$/.test(s));
   return {chat:context.messages.filter(m=>m.direction==='incoming').map(m=>m.text).join('\n').slice(-6000),
@@ -97,6 +97,41 @@ export function validateFacts(raw, sources) {
     if (key === 'enrollment' && !['在读','已毕业','不在读'].includes(fact.value)) portfolioError('MODEL_OUTPUT_INVALID');
     if (key === 'majorType' && fact.value !== '非对口') portfolioError('MODEL_OUTPUT_INVALID');
     facts[key] = {value:fact.value,source:fact.source,quote:fact.quote};
+  }
+  return facts;
+}
+
+const emptyPortfolioFacts = () => ({level:null,year:null,grade:null,major:null,enrollment:null,majorType:null,
+  concern:null,experience:null,intent:null,attachment:null,soft:null});
+const localFact = (value, quote) => ({value, quote, source:'profile'});
+
+export function fallbackPortfolioFacts(job, sources = {}) {
+  const facts = emptyPortfolioFacts();
+  const profile = String(sources.profile || '');
+  const educationLine = profile.split(/\r?\n/).map(line => line.trim()).find(line =>
+    /·\s*(?:大专|专科|本科|硕士|博士)\s*$/.test(line));
+  const education = educationLine?.match(/^.+?·\s*(.+?)\s*·\s*(大专|专科|本科|硕士|博士)\s*$/);
+  if (education) {
+    facts.major = localFact(education[1].trim(), educationLine);
+    facts.level = localFact(education[2], educationLine);
+  }
+  const yearMatch = profile.match(/(?:^|[^\d])((?:19|20)?\d{2})\s*年(?:毕业|届|应届)/);
+  if (yearMatch) {
+    const value = yearMatch[1].length === 2 ? '20' + yearMatch[1] : yearMatch[1];
+    facts.year = localFact(value, yearMatch[0].trim());
+    facts.enrollment = localFact('已毕业', yearMatch[0].trim());
+  } else if (/在读|学生/.test(profile)) {
+    const quote = profile.match(/.{0,8}(?:在读|学生).{0,8}/)?.[0]?.trim() || '在读';
+    facts.enrollment = localFact('在读', quote);
+  }
+  const grade = profile.match(/大[一二三四]|研[一二三]/)?.[0];
+  if (grade) facts.grade = localFact(grade, grade);
+  const chat = String(sources.chat || '');
+  if (/附件|简历文件|上传简历/.test(chat)) {
+    facts.attachment = localFact('附件', chat.match(/.{0,12}(?:附件|简历文件|上传简历).{0,12}/)?.[0] || chat);
+  }
+  if (job?.intent && new RegExp(job.intent).test(chat)) {
+    facts.intent = localFact(job.intent, chat.match(new RegExp('.{0,20}' + job.intent + '.{0,20}'))?.[0] || job.intent);
   }
   return facts;
 }

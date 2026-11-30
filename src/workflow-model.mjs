@@ -1,14 +1,40 @@
 import {getModelSettings,buildModelContext} from './monitor-model.mjs';
-import {analyzePortfolio,portfolioSources,greetingFacts} from './portfolio-workflow.mjs';
+import {analyzePortfolio,portfolioSources,greetingFacts,fallbackPortfolioFacts} from './portfolio-workflow.mjs';
 import {analyzeDynamic} from './dynamic-flow.mjs';
 import {validateAnalysis,incomingBatch} from './recruiting-workflow.mjs';
+
+function fallbackStandardAnalysis(conversation, policy) {
+  const candidate = conversation.detail?.candidate || {};
+  const educationSources = Array.isArray(candidate.educationText) ? candidate.educationText : [];
+  const profile = String(candidate.profileText || '');
+  const records = educationSources.length ? educationSources : profile.split(/\r?\n/).filter(line =>
+    /·\s*(?:大专|专科|本科|硕士|博士)\s*$/.test(line));
+  const education = records.map(line => {
+    const match = String(line).match(/^.+?·\s*(.+?)\s*·\s*(大专|专科|本科|硕士|博士)\s*$/);
+    if (!match) return {level:'unknown',major:'',stage:'unknown',quote:String(line),source:'profile_education'};
+    const stageQuote = profile.match(/.{0,10}(?:毕业|在读|大[一二三四]|研[一二三]).{0,10}/)?.[0]?.trim();
+    const stage = /毕业|届/.test(profile) ? 'graduated' : /大四/.test(profile) ? 'senior' : /在读/.test(profile) ? 'other' : 'unknown';
+    return {level:match[2],major:match[1].trim(),stage,quote:String(line),source:'profile_education',
+      ...(stage === 'unknown' ? {} : {stageEvidence:{quote:stageQuote || String(line),source:'profile_education'}})};
+  });
+  const incoming = (conversation.messages || []).filter(m => m.direction === 'incoming').map(m => m.text || '').join('\n');
+  const intentValue = policy.job?.intent && new RegExp(policy.job.intent).test(incoming) ? 'yes' : 'unknown';
+  return {education,intent:{value:intentValue,quote:intentValue === 'yes' ? incoming : '',source:'candidate_message'},
+    consent:{value:'unknown',quote:''},concern:{kind:'none'}};
+}
 
 export async function analyzeWorkflow({config,conversation,policy,fetchImpl=fetch}) {
   if(policy.job?.status==='manual_portfolio'&&policy.job.delivery==='automatic'){
     const context=buildModelContext(conversation);
     const sources=portfolioSources(conversation.detail?.candidate,context);
-    const facts=greetingFacts(sources,conversation.jobTitle)??await analyzePortfolio(config,policy.job,sources,fetchImpl);
-    return {portfolioFacts:facts,concern:{kind:'none'}};
+    let facts;
+    try {
+      facts=greetingFacts(sources,conversation.jobTitle)??await analyzePortfolio(config,policy.job,sources,fetchImpl);
+    } catch (error) {
+      if (!String(error.code || '').startsWith('MODEL_')) throw error;
+      facts=fallbackPortfolioFacts(policy.job,sources);
+    }
+    return {portfolioFacts:facts,concern:{kind:'none'},analysisSource:'model_or_local_fallback'};
   }
   if(policy.job?.status==='dynamic' && !['waiting_consent','test_pending'].includes(conversation.workflow?.stage)){
     return analyzeDynamic({config,conversation,job:policy.job,fetchImpl});
@@ -35,5 +61,8 @@ export async function analyzeWorkflow({config,conversation,policy,fetchImpl=fetc
     const data=JSON.parse(text), choice=data.choices?.[0];
     if(choice?.finish_reason&&choice.finish_reason!=='stop')throw fail('MODEL_ANALYSIS_INVALID');
     return validateAnalysis(JSON.parse(choice.message.content),sanitized);
-  } catch(e) {throw fail(e.code?.startsWith('MODEL_')?e.code:'MODEL_ANALYSIS_FAILED');}
+  } catch(e) {
+    if (e.code?.startsWith('MODEL_')) return fallbackStandardAnalysis(conversation,policy);
+    throw fail('MODEL_ANALYSIS_FAILED');
+  }
 }

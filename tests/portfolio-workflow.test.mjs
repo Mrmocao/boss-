@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {portfolioTemplates,screenPortfolio,validateFacts,portfolioSources,greetingFacts} from '../src/portfolio-workflow.mjs';
+import {portfolioTemplates,screenPortfolio,validateFacts,portfolioSources,greetingFacts,fallbackPortfolioFacts} from '../src/portfolio-workflow.mjs';
 import {listPortfolioCases,updatePortfolioCase} from '../src/portfolio-cases.mjs';
 
 const job=JSON.parse(await readFile(new URL('../config/concept-art-intern.json',import.meta.url)));
@@ -119,6 +119,15 @@ test('BOSS badge, education period and matching graduation statement support the
  assert.equal(greetingFacts({...sources,chat:sources.chat.replace('27年','26年')},'原画'),null);
  assert.equal(greetingFacts({...sources,profile:sources.profile.replace('2023-2027','2023-2026')},'原画'),null);
  assert.equal(greetingFacts({...sources,chat:sources.chat+'请问薪资？'},'原画'),null);
+});
+
+test('graduation badges are retained for local fallback decisions when the model is unavailable',()=>{
+ const candidate={summaryText:'陈卓宇\n23年毕业\n大专',profileText:'广东财贸职业学院 · 信息安全与管理 · 大专\n2020-2023'};
+ const sources=portfolioSources(candidate,{messages:[{direction:'incoming',text:'您好 请问还有招聘吗'}],education:['广东财贸职业学院 · 信息安全与管理 · 大专']});
+ const facts=fallbackPortfolioFacts(job,sources);
+ assert.equal(facts.year.value,'2023');
+ assert.equal(facts.enrollment.value,'已毕业');
+ assert.equal(screenPortfolio(job,facts,false).step,'S3');
 });
 
 test('missing portfolio facts create one clarification instead of an exception handoff',()=>{
