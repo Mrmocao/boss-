@@ -43,7 +43,7 @@ export function buildDashboardPayload(state,status,jobs=[]){
     notifications:(state?.notifications||[]).filter(n=>!recentConfig.recentWindowHours||(!n.conversationId||conversations.some(c=>c.id===n.conversationId))).slice(-100).map(n=>describeNotification({key:n.key||`${n.type}:${n.conversationId}:${n.at||n.observedAt}:${n.reason}`,type:n.type,reason:n.reason,conversationId:n.conversationId,at:n.at||n.observedAt})),notificationCount:state?.notifications?.length||0,
     sentIntents:Object.values(state?.sentIntents||{}).slice(-50).map(i=>({id:i.id,conversationId:i.conversationId,status:i.status,messageId:i.messageId,workflowStage:i.workflowStage,receipt:i.receipt})),
     mailbox:state?.runtime?.mailbox||{status:'awaiting_configuration',message:'请填写技能配置中的 mailboxes，完成邮箱登录后才能确认收件。'},
-    assessment:state?.runtime?.capabilities?.assessmentDelivery==='file'?{status:'file_configured',message:'同意后直接发送试题.xlsx，不需要下载链接。若该BOSS会话未提供文件上传入口，转人工处理；文件和回收说明均确认送达后才等待邮件。'}:{status:expired?'link_expired':state?.runtime?.capabilities?.assessmentLinkReady?'link_configured':'link_required',expiresAt:expiry||null,message:expired?'试题链接已过期或即将过期，已停止使用，请更新。':state?.runtime?.capabilities?.assessmentLinkReady?'已配置下载链接；候选人同意后才发送。'+(expiry?' 有效期至北京时间 '+new Date(expiry).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'。':''):'请配置试题文件路径，或选择链接模式。'},
+    assessment:state?.runtime?.capabilities?.assessmentDelivery==='file'&&!state.runtime.capabilities.assessmentFileConfigured?{status:'not_configured',message:'请在设置中填写试题文件路径。'}:state?.runtime?.capabilities?.assessmentDelivery==='file'?{status:'file_configured',message:'同意后直接发送试题.xlsx，不需要下载链接。若该BOSS会话未提供文件上传入口，转人工处理；文件和回收说明均确认送达后才等待邮件。'}:{status:expired?'link_expired':state?.runtime?.capabilities?.assessmentLinkReady?'link_configured':'link_required',expiresAt:expiry||null,message:expired?'试题链接已过期或即将过期，已停止使用，请更新。':state?.runtime?.capabilities?.assessmentLinkReady?'已配置下载链接；候选人同意后才发送。'+(expiry?' 有效期至北京时间 '+new Date(expiry).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'。':''):'请配置试题文件路径，或选择链接模式。'},
     coverage:recentConfig.recentWindowHours?`仅巡查最近 ${recentConfig.recentWindowHours} 小时有新消息的会话；旧会话无新回复不重复打开`:state?.runtime?.lastScan?`最近列表扫描 ${state.runtime.lastScan.scannedRows} 条；${state.runtime.lastScan.fullScan?'到达当前筛选末尾':'部分覆盖'}，不代表全部历史`:'当前已加载会话窗口；未证明全量历史覆盖',mode:state?.runtime?.mode||'observe_and_draft'};
 }
 export const dashboardHtml=await readFile(new URL('./web/dashboard.html',import.meta.url),'utf8');
@@ -51,6 +51,11 @@ const javascript=await readFile(new URL('./web/dashboard.js',import.meta.url),'u
 const portfolioHtml=await readFile(new URL('./web/portfolio.html',import.meta.url),'utf8');
 const portfolioScript=await readFile(new URL('./web/portfolio.js',import.meta.url),'utf8');
 export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots={},monitorControl,settingsPath,jobProfilesFile=jobProfilesPath,verifyDownload}={}){
+  const defaultAccount=String(root).split(/[\\/]/).at(-1);
+  function accountRoot(id){
+    if(id==null||id===defaultAccount)return root;
+    return typeof id==='string'&&Object.hasOwn(monitorRoots,id)?monitorRoots[id]:null;
+  }
   const token=randomBytes(24).toString('hex');
   const server=createServer(async(req,res)=>{
     const origin=`http://127.0.0.1:${server.address().port}`;
@@ -153,7 +158,8 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'JOB_PROFILES_SAVE_FAILED'});}
       }
       if(req.method==='GET'&&new URL(req.url,origin).pathname==='/api/state'){
-        const query=new URL(req.url,origin).searchParams,selectedRoot=monitorRoots[query.get('accountId')]||root;
+        const selectedRoot=accountRoot(requestUrl.searchParams.get('accountId'));
+        if(!selectedRoot)return json(400,{error:'PLATFORM_NOT_CONNECTED'});
         let state={};try{state=JSON.parse(await readFile(resolve(selectedRoot,'state.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
         const [status,profiles]=await Promise.all([readStatus(selectedRoot),readJobProfiles(jobProfilesFile).catch(()=>({jobs:[]}))]);
         return json(200,buildDashboardPayload(state,status,profiles.jobs));
@@ -168,18 +174,19 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         try{return json(200,await saveAssessmentSettings(path,input,verifyDownload?{verify:verifyDownload}:{}));}
         catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'SETTINGS_SAVE_FAILED'});}
       }
-      if(req.method==='GET'&&/^\/api\/receipts\/[a-f0-9-]{36}$/.test(req.url)){
-        try{return json(200,JSON.parse(await readFile(resolve(root,'receipts',req.url.split('/').at(-1)+'.json'),'utf8')));}catch(e){if(e.code==='ENOENT')return json(202,{queued:true});throw e;}
+      if(req.method==='GET'&&/^\/api\/receipts\/[a-f0-9-]{36}$/.test(requestUrl.pathname)){
+        const selectedRoot=accountRoot(requestUrl.searchParams.get('accountId'));
+        if(!selectedRoot)return json(400,{error:'PLATFORM_NOT_CONNECTED'});
+        try{return json(200,JSON.parse(await readFile(resolve(selectedRoot,'receipts',requestUrl.pathname.split('/').at(-1)+'.json'),'utf8')));}catch(e){if(e.code==='ENOENT')return json(202,{queued:true});throw e;}
       }
       if(req.method==='POST'&&req.url==='/api/command'){
         if(req.headers.origin!==origin||req.headers['x-csrf-token']!==token||!req.headers['content-type']?.startsWith('application/json'))return json(403,{error:'INVALID_REQUEST_ORIGIN'});
         let body='',size=0;for await(const chunk of req){size+=chunk.length;if(size>12000)return json(413,{error:'REQUEST_TOO_LARGE'});body+=chunk;}
         const data=JSON.parse(body);
-        const activeAccountId=String(root).split(/[\\/]/).at(-1);
-        if((data.platformId&&data.platformId!=='boss')||(data.accountId&&data.accountId!==activeAccountId))return json(400,{error:'PLATFORM_NOT_CONNECTED'});
+        const commandRoot=accountRoot(data.accountId);
+        if((data.platformId&&data.platformId!=='boss')||!commandRoot)return json(400,{error:'PLATFORM_NOT_CONNECTED'});
         if(!['pause','resume','takeover','resume-conversation','human-reply','retry-model','human-draft'].includes(data.command))return json(400,{error:'COMMAND_NOT_ALLOWED'});
         if(!['pause','resume'].includes(data.command)&&typeof data.conversationId!=='string')return json(400,{error:'CONVERSATION_REQUIRED'});
-        const commandRoot=monitorRoots[data.accountId]||root;
         const id=await queueCommand(data.command,data.conversationId,commandRoot,{text:data.text,fingerprint:data.fingerprint,hasDraft:data.hasDraft});
         return json(202,{queued:true,id,message:'已进入控制队列；不等于已发送，发送结果以会话回执为准。'});
       }

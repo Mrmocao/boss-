@@ -44,7 +44,7 @@ test('pagination and snapshot changes are explicit, metadata is versioned',async
  assert.equal((await fetch(f.base+'/api/v1/conversations?cursor=garbage',{headers:f.headers})).status,400);
 });
 test('ETag supports unchanged polling and stale observations never become healthy on read',async t=>{
- const f=await fixture(t);const first=await fetch(f.base+'/api/v1/snapshot',{headers:f.headers});const tag=first.headers.get('etag');assert.ok(tag);assert.equal((await fetch(f.base+'/api/v1/snapshot',{headers:{...f.headers,'If-None-Match':tag}})).status,304);
+ const f=await fixture(t);const first=await fetch(f.base+'/api/v1/snapshot',{headers:f.headers});const tag=first.headers.get('etag');assert.ok(tag);f.tick(50);f.value.monitor.heartbeatAgeMs=50;assert.equal((await fetch(f.base+'/api/v1/snapshot',{headers:{...f.headers,'If-None-Match':tag}})).status,304);
  f.tick(120000);const next=await(await fetch(f.base+'/api/v1/snapshot',{headers:{...f.headers,'If-None-Match':tag}})).json();assert.equal(next.freshness.stale,true);assert.equal(next.data.service.automaticProcessingActive,false);
 });
 test('missing state reports unavailable; malformed state is rejected; process liveness uses lock and heartbeat',async t=>{

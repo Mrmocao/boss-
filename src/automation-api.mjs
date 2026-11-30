@@ -84,7 +84,7 @@ export function buildAutomationSnapshot({state={},monitor,supervisor},now=Date.n
     lastObservationAt:observed,observationAgeMs:observationAge,observationFresh},
   integrations:{platforms:[{id:'boss',name:'BOSS直聘',adapterImplemented:true,accounts:[{id:accountId,connected,lastVerifiedObservationAt:observed,identityConfidence:'display_only',health:connected?'connected':monitor.running?'unavailable':'offline'}]}],
     model:{enabled:!!runtime.modelEnabled,configurationReady:!!runtime.modelReady,connectivity:'not_probed_by_api'},
-    assessment:{delivery:label(runtime.capabilities?.assessmentDelivery,['file','link']),status:runtime.capabilities?.assessmentDelivery==='file'?'file_configured':expired?'link_expired':runtime.capabilities?.assessmentLinkReady?'link_configured':'not_configured',expiresAt:expiry},
+    assessment:{delivery:label(runtime.capabilities?.assessmentDelivery,['file','link']),status:runtime.capabilities?.assessmentDelivery==='file'?(runtime.capabilities.assessmentFileConfigured?'file_configured':'not_configured'):expired?'link_expired':runtime.capabilities?.assessmentLinkReady?'link_configured':'not_configured',expiresAt:expiry},
     mailbox:{status:label(mailbox.status,['connected','awaiting_configuration','read_error']),checkedAt:mailChecked,stale:mailAge===null||mailAge<0||mailAge>180000,accounts},
     outboundEmail:{status:'not_probed_by_api'},notifications:{channels:['local_dashboard','browser_when_open'],dingTalkConnected:false}},
   statistics:{...scope,timeZone:'Asia/Shanghai',today:operations.period.today,yesterday:operations.period.yesterday,counts:stats,sendReceipts:sends,
@@ -147,7 +147,8 @@ export async function startAutomationApi({configPath=apiConfigPath,monitorRoot,s
      data={items:list.slice(offset,next),total:list.length,listRevision,nextCursor:next<list.length?Buffer.from(JSON.stringify({path:url.pathname,offset:next,revision:listRevision})).toString('base64url'):null};
     }
    }
-   const etag='"'+digest(JSON.stringify({path:url.pathname,revision,data}))+'"';res.setHeader('ETag',etag);
+   // Age counters advance even when the underlying heartbeat and freshness are identical.
+   const etag='W/"'+digest(JSON.stringify({path:url.pathname,revision,data},(key,value)=>['heartbeatAgeMs','observationAgeMs'].includes(key)?null:value))+'"';res.setHeader('ETag',etag);
    if(req.headers['if-none-match']===etag){res.writeHead(304);res.end();return;}
    return json(200,{apiVersion:'v1',requestId,generatedAt:new Date(moment).toISOString(),snapshotRevision:revision,
     freshness:{stateAvailable:!!loaded.state?.runtime,stale:!snapshot.service.observationFresh,lastObservationAt:snapshot.service.lastObservationAt},data});

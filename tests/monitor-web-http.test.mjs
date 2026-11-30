@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {startMonitorWeb} from '../src/monitor-web.mjs';
@@ -19,3 +19,23 @@ test('local dashboard blocks foreign origin, write CSRF, arbitrary commands and 
 });
 test('workflow settings route is CSRF protected and does not expose secrets',async t=>{
  const root=await mkdtemp(join(tmpdir(),'workflow-http-'));const configPath=join(root,'config.json');await writeFile(configPath,JSON.stringify({model:{apiKey:'secret-model'},mailboxes:[{password:'secret-mail'}],workflow:{prompt:'old',requirements:'old',stageNotes:{}}}));const server=await startMonitorWeb({port:0,root,settingsPath:configPath});t.after(async()=>{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});});const origin=`http://127.0.0.1:${server.address().port}`;const page=await(await fetch(origin)).text();const token=/name="csrf" content="([a-f0-9]+)"/.exec(page)[1];assert.equal((await fetch(origin+'/api/workflow')).status,403);const headers={'X-CSRF-Token':token,Origin:origin,'Content-Type':'application/json'};const current=await(await fetch(origin+'/api/workflow',{headers})).json();assert.ok(!JSON.stringify(current).includes('secret-'));const saved=await(await fetch(origin+'/api/workflow',{method:'POST',headers,body:JSON.stringify({revision:current.revision,prompt:'new',requirements:'requirements',stageNotes:{}})})).json();assert.equal(saved.saved,true);assert.equal((await fetch(origin+'/api/workflow',{headers})).status,200);});
+
+test('dashboard reads receipts and routes controls for a registered secondary account',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'monitor-accounts-'));
+ const secondary=join(root,'company-2');
+ const server=await startMonitorWeb({port:0,root,monitorRoots:{'company-2':secondary}});
+ t.after(async()=>{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const id='12345678-1234-1234-1234-123456789abc';
+ await mkdir(join(secondary,'receipts'),{recursive:true});
+ await writeFile(join(secondary,'receipts',id+'.json'),JSON.stringify({ok:true}));
+ const receipt=base+'/api/receipts/'+id;
+ assert.equal((await fetch(receipt)).status,202);
+ assert.equal((await fetch(receipt+'?accountId=company-2')).status,200);
+ assert.equal((await fetch(base+'/api/state?accountId=unknown')).status,400);
+ const page=await(await fetch(base)).text();
+ const token=/name="csrf" content="([a-f0-9]+)"/.exec(page)[1];
+ const headers={Origin:base,'Content-Type':'application/json','X-CSRF-Token':token};
+ const request=await fetch(base+'/api/command',{method:'POST',headers,body:JSON.stringify({accountId:'company-2',command:'pause'})});
+ assert.equal((await request.json()).error,'MONITOR_OFFLINE');
+});

@@ -36,12 +36,17 @@ export function applyMailReceipt(state,mail) {
 export async function consumeMailbox(store,root=resolve(projectRoot,'.local/mail')) {
   let status;
   try{status=JSON.parse(await readFile(resolve(root,'status.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return;throw e;}
-  for(const a of status.accounts||[]) {
-    if(a.status!=='connected'||!a.receiptsFile)continue;
-    const path=resolve(a.receiptsFile),rel=relative(root,path);
-    if(rel.startsWith('..')||isAbsolute(rel))continue;
+  const accounts=(status.accounts||[]).map(({id,status,error})=>({id,status,error}));
+  const connected=accounts.some(account=>account.status==='connected');
+  const failed=Boolean(status.error)||accounts.some(account=>account.status==='error');
+  for(const account of status.accounts||[]){
+    if(account.status!=='connected'||!account.receiptsFile)continue;
+    const path=resolve(account.receiptsFile),rel=relative(root,path);
+    if(rel.startsWith('..')||isAbsolute(rel))throw Error('INVALID_MAIL_RECEIPTS_FILE');
     const receipts=JSON.parse(await readFile(path,'utf8'));
-    await store.transaction(s=>{for(const receipt of receipts)applyMailReceipt(s,receipt);s.runtime.mailbox={checkedAt:status.checkedAt,accounts:status.accounts.map(x=>({id:x.id,status:x.status,error:x.error})),status:status.accounts.some(x=>x.status==='connected')?'connected':'awaiting_configuration'};});
+    await store.transaction(s=>{for(const receipt of receipts)applyMailReceipt(s,receipt);});
   }
-  if(!(status.accounts||[]).some(x=>x.status==='connected'))await store.transaction(s=>{s.runtime.mailbox={checkedAt:status.checkedAt,status:'awaiting_configuration',accounts:status.accounts};});
+  await store.transaction(s=>{
+    s.runtime.mailbox={checkedAt:status.checkedAt,accounts,status:failed?'read_error':connected?'connected':'awaiting_configuration'};
+  });
 }
