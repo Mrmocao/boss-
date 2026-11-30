@@ -238,6 +238,15 @@ export async function runMonitor({once = false, root = monitorRoot, config,
       archiveInactiveConversations(state,config);
       for (const c of Object.values(state.conversations))
         if (c.admitted !== false) {
+          if (config.mode === 'automatic' && c.human_handoff && c.handoff?.reason === 'message_window_discontinuity'
+            && !c.handoff?.draftPresent && !c.handoff?.replyQueued) {
+            c.human_handoff = false;
+            c.status = 'chatting';
+            c.handoff = {...c.handoff,resolution:'history_window_rechecked',autoResumeBlocked:false};
+            delete c.handoffReason;
+            c.processedFingerprint = null;
+            c.pendingAt = Date.now();
+          }
           if(c.human_handoff&&!c.handoff?.openedAt)c.handoff={...c.handoff,openedAt:iso()};
           c.needsDetail=true;if(config.mode==='automatic'){recoverWorkflow(c,state.sentIntents);if(c.pendingAt!==null)c.pendingAt=Date.now();}
         }

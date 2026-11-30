@@ -83,10 +83,11 @@ test('unconfigured or failed model produces a single local todo and never asks q
   assert.equal(dueConversations(s,config,1000).length,0);
 });
 
-test('history window discontinuity and observer reset require review',()=>{
+test('history window discontinuity does not block routine processing without an unknown outgoing message',()=>{
   const s=state();seed(s);ingestSnapshot(s,snap([row('1')],row('1'),[msg('你好')]),config,1);
   ingestSnapshot(s,snap([row('1')],row('1'),[msg('不连续历史')]),config,2);
-  assert.equal(s.conversations['1'].handoffReason,'message_window_discontinuity');
+  assert.equal(s.conversations['1'].handoffReason,undefined);
+  assert.equal(s.conversations['1'].historyWindowUnverified,true);
   ingestSnapshot(s,{...snap([row('1')]),activity:{observerReset:true}},config,3);
   assert.equal(s.controls.paused,true);
 });

@@ -136,7 +136,12 @@ function ingestDetail(state,record,detail,now) {
     for (let size=Math.min(previous.length,keys.length);size>0;size--) {
       if (previous.slice(-size).every((key,i)=>key===keys[i])) {overlap=size;break;}
     }
-    if (!overlap && hash(previous)!==hash(keys)) markHandoff(state,record.id,'message_window_discontinuity',now);
+    if (!overlap && hash(previous)!==hash(keys)) {
+      const unknownOutgoing = messages.some(message => message.direction === 'outgoing'
+        && !record.knownOutboundContents.includes(message.text || message.displayText || ''));
+      if (unknownOutgoing) markHandoff(state,record.id,'unrecognized_outgoing_message',now);
+      else record.historyWindowUnverified = true;
+    }
     added=overlap?messages.slice(overlap):[];
   }
   if (previous && added.some(m=>m.direction==='outgoing' && !record.knownOutboundContents.includes(m.text || m.displayText || ''))) {
