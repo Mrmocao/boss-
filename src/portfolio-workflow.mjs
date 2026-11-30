@@ -66,7 +66,7 @@ export async function analyzePortfolio(config, job, sources, fetchImpl = fetch) 
     '返回JSON对象。level、year、grade、major、enrollment、majorType、concern、experience、intent、attachment、soft每项均为null或{value,source,quote}。source只能是chat/profile/resume，quote必须为该来源中逐字连续原文。',
     'level/grade/major的value用原文，major必须是完整专业名，不能用子串匹配。year只取预计毕业年份四位数字，不取入学年份。enrollment取在读/已毕业/不在读。majorType仅在明确纯非目标领域时取非对口，否则留空。concern填写简短原因。attachment仅在最新来信包含尚待处理的聊天附件请求时提取。experience、intent、soft仅用于记录软条件，包括作品集、课程比赛、沟通和到岗情况。缺失填null，不推断、不虚构。',
     '岗位：'+job.name+'；目标届别：'+job.cohort+'；专业白名单：'+job.majors.join('、')+'。专业边界由后续规则复核。27年应届生等简写可归一为2027，quote保留原文；结合一致且唯一的在读学段核实在读。不要将打招呼或询问能否投简历标为政策问题。'
-  ].join('\n');
+  ].concat(job.trackIntent===false?['本岗位不读取、不记录求职意向。intent 填 null，其他字段也不保存意向。']:[]).join('\n');
   try {
     const response = await fetchImpl(settings.endpoint, {method:'POST', redirect:'error',
       signal:AbortSignal.timeout(settings.timeoutMs),
@@ -76,7 +76,9 @@ export async function analyzePortfolio(config, job, sources, fetchImpl = fetch) 
     if (!response.ok) {await response.body?.cancel(); portfolioError('MODEL_HTTP_ERROR');}
     const choice = JSON.parse(await readLimited(response,settings.maxResponseBytes)).choices?.[0];
     if (!choice?.message || (choice.finish_reason && choice.finish_reason !== 'stop')) portfolioError('MODEL_OUTPUT_INVALID');
-    return validateFacts(JSON.parse(choice.message.content),data);
+    const raw=JSON.parse(choice.message.content);
+    if(job.trackIntent===false && raw)raw.intent=null;
+    return validateFacts(raw,data);
   } catch (error) {
     if (typeof error.code==='string' && error.code.startsWith('MODEL_')) throw error;
     portfolioError(['AbortError','TimeoutError'].includes(error.name)?'MODEL_TIMEOUT':'MODEL_ANALYSIS_FAILED');

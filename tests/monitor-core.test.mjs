@@ -74,6 +74,17 @@ test('account and recycled identity failures do not partially apply the snapshot
   assert.deepEqual(s,before);
 });
 
+test('unverified recycled DOM row is skipped while other candidates continue',()=>{
+  const s=state();ingestSnapshot(s,snap([row('1'),row('2')]),config,1);s.conversations['1'].admitted=true;
+  const selected=row('1',{name:'页面复用的新候选人',identityConfidence:'dom_row_id_unverified'});
+  const result=ingestSnapshot(s,snap([selected,row('2',{lastMessagePreview:'新消息'})],selected,[msg('新会话内容')]),config,2);
+  assert.equal(s.conversations['1'].detail,undefined);
+  assert.deepEqual(result.identityConflicts.map(item=>item.id),['1']);
+  assert.equal(s.conversations['1'].name,'候选人1');
+  assert.equal(s.conversations['2'].needsDetail,true);
+  assert.equal(s.runtime.identityConflicts[0].current.name,'页面复用的新候选人');
+});
+
 test('unconfigured or failed model produces a single local todo and never asks questions or rejects a candidate',()=>{
   const s=state();seed(s);ingestSnapshot(s,snap([row('1')],row('1'),[msg('你好')]),config,1);
   const fingerprint=s.conversations['1'].fingerprint;

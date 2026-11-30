@@ -26,7 +26,8 @@ async function initialJobs(){
     onPass:'questionnaire',onMissing:'clarify',onFail:'reject'
   }));
   const art=JSON.parse(await readFile(new URL('../config/concept-art-intern.json',import.meta.url),'utf8'));
-  return [...automatic,art];
+  const spine=JSON.parse(await readFile(new URL('../config/spine-action-intern.json',import.meta.url),'utf8'));
+  return [...automatic,art,spine];
 }
 
 export async function readJobProfiles(path=jobProfilesPath){
@@ -63,6 +64,7 @@ function clean(job,existing){
     const rules=automatic?{delivery:'automatic'}:{};
     if(automatic&&job.includeRecentUnread===true)rules.includeRecentUnread=true;
     if(status==='manual_portfolio'){
+      if((job.trackIntent??existing?.trackIntent)===false)rules.trackIntent=false;
       if(!automatic){
         const titles=existing?.acceptedTitles?.length?existing.acceptedTitles:existing?.savedTitles;
         if(titles?.length)rules.savedTitles=titles;

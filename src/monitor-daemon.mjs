@@ -309,12 +309,14 @@ export async function runMonitor({once = false, root = monitorRoot, config,
             if(recovery.reviewed){snapshot=await browser.poll({force:true});await store.transaction(s=>ingestSnapshot(s,snapshot,config));}
           }
           const candidate = Object.values(store.snapshot().conversations).find(c => c.admitted !== false
-            && config.acceptedTitles.includes(c.jobTitle) && c.needsDetail && shouldInspectConversation(c,config) && (!c.human_handoff||c.humanReply) && snapshot.rows.some(row => row.domRowId === c.domRowId));
+            && config.acceptedTitles.includes(c.jobTitle) && c.needsDetail && shouldInspectConversation(c,config) && (!c.human_handoff||c.humanReply)
+            && snapshot.rows.some(row => row.domRowId===c.domRowId && row.name===c.name && row.jobTitle===c.jobTitle));
           if (candidate && !snapshot.activity.typing && Date.now() - snapshot.activity.lastHumanAt > 15000) {
             snapshot = await browser.openConversation(candidate);
             await store.transaction(s => ingestSnapshot(s, snapshot, config));
           }
           for (const c of dueConversations(store.snapshot(), config)) {
+            if(store.snapshot().runtime.identityConflicts?.some(row=>row.id===c.domRowId))continue;
             if (store.snapshot().controls.paused || store.snapshot().controls.stopRequested) break;
             await store.transaction(s=>{s.runtime.heartbeatAt=iso();});
             if(config.mode==='automatic') {

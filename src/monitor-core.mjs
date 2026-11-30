@@ -47,13 +47,24 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
   if (!Array.isArray(config.acceptedTitles) || !config.acceptedTitles.length) fail('CONFIG_INVALID','acceptedTitles is required.');
   if (!snapshot.account?.displayName || !Array.isArray(snapshot.rows)) fail('SNAPSHOT_INVALID','Verified account and rows are required.');
   if (state.account?.displayName && state.account.displayName!==snapshot.account.displayName) fail('ACCOUNT_CHANGED','Account changed; discard observation.');
-  const seen=new Set();
+  const seen=new Set(), identityConflicts=[], usableRows=[];
   for (const row of snapshot.rows) {
     if (!identity(row).every(v=>typeof v==='string' && v) || seen.has(row.domRowId)) fail('IDENTITY_INVALID','Row identity is missing or duplicated.');
     seen.add(row.domRowId);
     if(state.archivedConversations?.[row.domRowId])continue;
     const prior=state.conversations[row.domRowId];
-    if (prior && identity(prior).some((v,i)=>v!==identity(row)[i])) fail('IDENTITY_CHANGED','Candidate name or position changed under a known row id.');
+    if (prior && identity(prior).some((v,i)=>v!==identity(row)[i])) {
+      // BOSS virtualized rows expose DOM ids that are not stable platform ids. A recycled
+      // id must never overwrite the old record, but one such row must not stop every other
+      // candidate from being observed. Test fixtures without this explicit confidence keep
+      // the strict failure used to protect verified identities.
+      if (row.identityConfidence === 'dom_row_id_unverified') {
+        identityConflicts.push({id:row.domRowId,previous:{name:prior.name,jobTitle:prior.jobTitle},current:{name:row.name,jobTitle:row.jobTitle}});
+        continue;
+      }
+      fail('IDENTITY_CHANGED','Candidate name or position changed under a known row id.');
+    }
+    usableRows.push(row);
   }
   const detail=snapshot.detail;
   if (detail) {
@@ -64,6 +75,11 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     if (!Array.isArray(detail.messages)) fail('SNAPSHOT_INVALID','Detail messages must be an array.');
   }
   state.account={...state.account,...snapshot.account}; state.runtime ??= {};
+  if (identityConflicts.length) {
+    state.runtime.identityConflicts=identityConflicts;
+    notifyOnce(state,'identity_conflict:'+identityConflicts.map(item=>item.id).join(','),{
+      type:'monitor_attention',reason:'IDENTITY_CONFLICT_SKIPPED',observedAt:timestamp(now),details:identityConflicts});
+  } else state.runtime.identityConflicts=[];
   const baseline=!state.runtime.listBaselineEstablished;
   const max=Math.min(config.mode==='automatic'?1000:3,Math.max(0,Number.isInteger(config.maxConversations)?config.maxConversations:3));
   let admitted=Object.values(state.conversations).filter(r=>r.admitted!==false).length;
@@ -71,7 +87,7 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     .filter(job=>job.delivery==='automatic'&&job.includeRecentUnread===true)
     .flatMap(job=>job.acceptedTitles));
   const admittedIds=[],changedIds=[];
-  for (const row of snapshot.rows) {
+  for (const row of usableRows) {
     if(state.archivedConversations?.[row.domRowId])continue;
     let record=state.conversations[row.domRowId]; const existing=!!record;
     const current=rowFingerprint(row);
@@ -100,6 +116,7 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
   }
   state.runtime.listBaselineEstablished=true;
   state.runtime.lastObservedAt=timestamp(now); state.runtime.coverage=structuredClone(snapshot.coverage || {});
+  if (identityConflicts.length) state.runtime.coverage={...state.runtime.coverage,identityConflicts:identityConflicts.length};
   const lastHumanAt=Number(snapshot.activity?.lastHumanAt || 0);
   state.runtime.lastHumanActivityAt=Math.max(state.runtime.lastHumanActivityAt||0,lastHumanAt);
   state.runtime.hasHumanDraft=!!snapshot.activity?.typing||!!snapshot.activity?.hasDraft;
@@ -119,11 +136,11 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
       if(record.human_handoff&&lastHumanAt>0)record.handoff={...record.handoff,lastActivityAt:timestamp(Math.max(Date.parse(record.handoff?.lastActivityAt)||0,lastHumanAt))};
     }
   }
-  if (detail) {
+  if (detail && usableRows.some(row=>row.domRowId===detail.selected.domRowId)) {
     const record=state.conversations[detail.selected.domRowId];
     if (record?.admitted && eligible(record,config)) ingestDetail(state,record,detail,now);
   }
-  return {admittedIds,changedIds};
+  return {admittedIds,changedIds,identityConflicts};
 }
 
 function ingestDetail(state,record,detail,now) {
