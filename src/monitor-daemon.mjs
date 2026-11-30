@@ -160,6 +160,7 @@ export async function processCommands(store, browser, root, runId, config) {
             c.handoff={...c.handoff,draftPresent:request.hasDraft,lastActivityAt:iso(),reviewVersion:(c.handoff?.reviewVersion||0)+1};break;
           case 'human-reply':
             if(!c?.human_handoff||c.fingerprint!==request.fingerprint||typeof request.text!=='string'||!request.text.trim()||request.text.length>1500)throw Object.assign(new Error('Reply context changed'),{code:'REPLY_CONTEXT_CHANGED'});
+            if(c.humanReply)throw Object.assign(new Error('Reply already queued'),{code:'REPLY_ALREADY_QUEUED'});
             c.humanReply={id:request.id,text:request.text.trim(),fingerprint:request.fingerprint,queuedAt:iso()};
             c.handoff={...c.handoff,replyQueued:true,draftPresent:false,lastActivityAt:iso(),reviewVersion:(c.handoff?.reviewVersion||0)+1};break;
           case 'pause': state.controls.paused = true; break;
@@ -368,7 +369,7 @@ export async function runMonitor({once = false, root = monitorRoot, config,
             if(Date.now()-(c.lastInboundObservedAt||Date.now())<config.debounceMs)continue;
             try {
               if(snapshot.selectedRow?.domRowId!==c.id)snapshot=await browser.openConversation(c);
-              const plan={type:'send',messageId:'HUMAN',humanReply:true,text:c.humanReply.text,nextStage:c.workflow?.stage||'screening'};
+              const plan={type:'send',messageId:'HUMAN',humanReply:true,commandId:c.humanReply.id,text:c.humanReply.text,nextStage:c.workflow?.stage||'screening'};
               await sender({store,browser,config,conversationId:c.id,fingerprint:c.humanReply.fingerprint,plan,processControls:()=>processCommands(store,browser,root,runId,config)});
               await store.transaction(s=>{delete s.conversations[c.id].humanReply;});
             }catch(e){await store.transaction(s=>{delete s.conversations[c.id].humanReply;s.conversations[c.id].handoff.replyQueued=false;markHandoff(s,c.id,'人工回复未发送或结果待核对：'+(e.code||'FAILED'));});}

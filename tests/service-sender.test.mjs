@@ -60,3 +60,14 @@ test('explicit recovery of a known pre-click failure preserves its audit and sen
  const result=await executeServicePlan({...f,config,conversationId:'c1',plan,clock:()=>40000,delay:async()=>{}});
  assert.equal(f.sends,1);assert.notEqual(result.id,id);assert.equal(f.store.snapshot().sentIntents[id].status,'not_sent');assert.equal(f.store.snapshot().sentIntents[result.id].retryOf,id);
 });
+
+test('human reply delivery receipt carries the workbench command id',async t=>{
+ const f=await fixture(t);
+ const commandId='test-reply-command';
+ await f.store.transaction(s=>{s.conversations.c1.human_handoff=true;});
+ const result=await executeServicePlan({...f,config,conversationId:'c1',plan:{...plan,messageId:'HUMAN',humanReply:true,commandId},clock:()=>40000,delay:async()=>{}});
+ const intent=f.store.snapshot().sentIntents[result.id];
+ assert.equal(intent.commandId,commandId);
+ assert.equal(intent.status,'sent_confirmed');
+ assert.equal(intent.receipt.status,'送达');
+});

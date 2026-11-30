@@ -77,7 +77,7 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     await store.transaction(s=>ingestSnapshot(s,snapshot,config,clock()));
     await processControls();c=check();
     if(snapshot.activity.typing||snapshot.activity.handoffRequired)fail('HUMAN_ACTIVE');
-    await store.transaction(s=>{s.sentIntents[id]={id,retryOf:previous?baseId:null,conversationId,text:plan.text,replySource:plan.replySource||'configured',messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};});prepared=true;
+    await store.transaction(s=>{s.sentIntents[id]={id,...(plan.humanReply?{commandId:plan.commandId}:{}),retryOf:previous?baseId:null,conversationId,text:plan.text,replySource:plan.replySource||'configured',messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};});prepared=true;
     const act=async(action,messages=snapshot.detail.messages)=>{
       const result=await browser.session.send('Runtime.evaluate',{expression:followupExpression({action,text:plan.text,expected:c,messages,account:config.expectedAccountDisplayName,owner:browser.owner}),returnByValue:true,timeout:4000});
       if(result.exceptionDetails||!result.result?.value||result.result.value.blocked)fail(result.result?.value?.blocked||'EDITOR_ACTION_FAILED');
