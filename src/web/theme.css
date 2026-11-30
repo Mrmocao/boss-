@@ -1,0 +1,80 @@
+:root {
+  color-scheme: light;
+  --gray-0: #fff;
+  --gray-50: #f7f9f9;
+  --gray-100: #f5f7f7;
+  --gray-200: #e8eeed;
+  --gray-300: #d3dfdd;
+  --gray-500: #60726f;
+  --gray-600: #566967;
+  --gray-800: #263b3a;
+  --gray-900: #172b2a;
+  --teal-50: #e8f7f5;
+  --teal-100: #d6efeb;
+  --teal-400: #00bebd;
+  --teal-700: #008579;
+  --teal-800: #006e69;
+  --brand: var(--teal-400);
+  --primary: var(--teal-700);
+  --primary-hover: var(--teal-800);
+  --primary-soft: var(--teal-50);
+  --page: var(--gray-100);
+  --panel: var(--gray-0);
+  --soft: var(--gray-50);
+  --text: var(--gray-800);
+  --text-strong: var(--gray-900);
+  --text-secondary: var(--gray-600);
+  --text-muted: var(--gray-500);
+  --line: var(--gray-200);
+  --line-strong: var(--gray-300);
+  --success: var(--primary);
+  --warning: #9b651b;
+  --warning-soft: #fff7e9;
+  --danger: #bf4137;
+  --danger-soft: #fff0ed;
+  --font-body: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-body: 14px;
+  --text-title: 24px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-modal: 14px;
+  --shadow-panel: 0 2px 4px #173b3503, 0 6px 20px #173b3503;
+  --shadow-focus: 0 0 0 3px #00857920;
+  --motion-fast: 120ms;
+  --z-nav: 20;
+  --z-skip: 40;
+  --nav-active-bg: var(--primary-soft);
+  --row-selected-bg: var(--primary-soft);
+  --button-primary-bg: var(--primary);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  font-synthesis: none;
+  color: var(--text);
+  background: var(--page);
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input, select, textarea { font: inherit; }
+button, a, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
+button, input, select, textarea { transition: border-color var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast); }
+button { cursor: pointer; touch-action: manipulation; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+input[type="checkbox"] { accent-color: var(--primary); }
+a { color: var(--primary); text-underline-offset: 3px; }
+a:hover { color: var(--primary-hover); }
+[hidden] { display: none !important; }
+.skip-link { position: fixed; top: -80px; left: 16px; z-index: var(--z-skip); padding: 12px 18px; background: var(--panel); border: 2px solid var(--primary); border-radius: var(--radius-control); }
+.skip-link:focus { top: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

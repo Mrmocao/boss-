@@ -20,9 +20,9 @@ function showPage(name){pageName=name;for(const e of document.querySelectorAll('
 for(const e of document.querySelectorAll('.nav'))e.onclick=()=>showPage(e.dataset.page);$('open-settings').onclick=()=>showPage('settings');
 async function command(command,c,payload={}){
  const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({command,platformId:c?.platformId,accountId:c?.accountId,conversationId:c?.id,...payload})});const result=await response.json();if(!response.ok)throw Error(errors[result.error]||result.error);banner('操作已排队，等待服务确认…');
- for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,1000));const r=await fetch('/api/receipts/'+result.id+(c?.accountId?'?accountId='+encodeURIComponent(c.accountId):''));const receipt=await r.json();if(r.status===200){banner(receipt.ok?'服务已接收操作；实际发送结果请查看会话回执。':'操作未完成：'+receipt.code);return;}}banner('请求仍在队列中，请稍后查看状态。');
+ for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,1000));const r=await fetch('/api/receipts/'+result.id+(c?.accountId?'?accountId='+encodeURIComponent(c.accountId):''));const receipt=await r.json();if(r.status===200){banner(receipt.ok?'服务已接收操作；实际发送结果请查看会话回执。':'操作未完成：'+receipt.code);return receipt;}}banner('请求仍在队列中，请稍后查看状态。');return null;
 }
-function action(label,fn,primary=false){const b=text('button',label,'button'+(primary?' primary':''));b.onclick=async()=>{b.disabled=true;b.setAttribute('aria-busy','true');try{await fn();}catch(e){banner(e.message);}finally{b.disabled=false;b.removeAttribute('aria-busy');}};return b;}
+function action(label,fn,primary=false){const b=text('button',label,'button'+(primary?' primary':''));b.onclick=async()=>{if(b.disabled)return;b.disabled=true;b.setAttribute('aria-busy','true');try{await fn();}catch(e){banner(e.message);}finally{b.disabled=false;b.removeAttribute('aria-busy');}};return b;}
 function options(id,items,placeholder){const e=$(id),previous=e.value;const desired=JSON.stringify(items);if(e.dataset.items===desired)return;e.replaceChildren(new Option(placeholder,''),...items.map(i=>new Option(i.name,i.id)));e.value=previous;e.dataset.items=desired;}
 function filtered(){const q=$('search').value.trim().toLowerCase(),stage=$('stage-filter').value;return (data?.conversations||[]).filter(c=>{
  if($('platform-filter').value&&c.platformId!==$('platform-filter').value)return false;if($('account-filter').value&&c.accountId!==$('account-filter').value)return false;
@@ -30,68 +30,170 @@ function filtered(){const q=$('search').value.trim().toLowerCase(),stage=$('stag
  if(stage==='today'||stage==='yesterday'){const date=Date.parse(c.admittedAt);return Number.isFinite(date)&&new Date(date+8*3600000).toISOString().slice(0,10)===data.period[stage];}
  if(stage==='active')return c.active;if(stage==='recent')return c.recent;if(stage==='human')return c.humanHandoff||c.status==='blocked_config';if(stage==='reply')return c.active&&!c.humanHandoff&&c.lastMessage?.direction==='incoming'&&!['waiting_email','submission_incomplete'].includes(c.workflow?.stage);return !stage||c.workflow?.stage===stage;
  }).sort((a,b)=>(Date.parse(b.lastActivityAt)||0)-(Date.parse(a.lastActivityAt)||0));}
-function renderList(){if(!data)return;const list=filtered();page=Math.min(page,Math.max(0,Math.ceil(list.length/PAGE_SIZE)-1));if(!list.some(c=>c.key===lastSelection))lastSelection=list[0]?.key||null;
- const tbody=$('conversations');tbody.replaceChildren();for(const c of list.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)){
-  const tr=document.createElement('tr');tr.classList.toggle('selected',c.key===lastSelection);tr.setAttribute('aria-selected',c.key===lastSelection?'true':'false');tr.tabIndex=0;const choose=()=>{lastSelection=c.key;renderList();};tr.onclick=choose;tr.onkeydown=e=>{if(e.key==='Enter')choose();};
- const who=document.createElement('td');who.append(text('strong',c.name),text('span',c.jobTitle,'sub'));
- const source=document.createElement('td');source.append(text('strong',c.platformName),text('span',c.accountName,'sub'));
- const state=document.createElement('td');state.append(text('span',labels[c.humanHandoff?'human_review':c.status==='blocked_config'?c.status:c.workflow?.stage||c.status]||c.status,'badge'+(c.humanHandoff?' warn':'')));
- if(c.quietUntil>Date.now())state.append(text('p',Math.ceil((c.quietUntil-Date.now())/1000)+' 秒后处理','sub'));
- const preview=document.createElement('td');preview.append(text('div',truncate(c.lastMessage?.text||c.summaryPreview),'preview'),text('div',c.lastActivityAt?fmt(c.lastActivityAt):'活动时间未记录','sub'));tr.append(who,source,state,preview);tbody.append(tr);
- }if(!list.length){const tr=document.createElement('tr'),td=text('td','当前筛选下暂无会话','empty');td.colSpan=4;tr.append(td);tbody.append(tr);}
- $('total-label').textContent='已纳入 '+data.metrics.total+' 个会话';$('page-count').textContent=`筛选 ${list.length} 条 · 第 ${page+1} / ${Math.max(1,Math.ceil(list.length/PAGE_SIZE))} 页`;$('previous').disabled=page===0;$('next').disabled=(page+1)*PAGE_SIZE>=list.length;renderDetail(list.find(c=>c.key===lastSelection));
+function selectConversation(key){
+ lastSelection=key;
+ renderList();
+ $('inbox').classList.add('reading');
+ if(matchMedia('(max-width:760px)').matches){
+   $('detail').focus({preventScroll:true});
+   $('inbox').scrollIntoView({block:'start'});
+ }
+}
+function backToList(){
+ $('inbox').classList.remove('reading');
+ const current=$('conversations').querySelector('[aria-current="true"]');
+ (current||$('search')).focus();
+}
+function stageName(c){
+ const stage=c.humanHandoff?'human_review':c.status==='blocked_config'?c.status:c.workflow?.stage||c.status;
+ return labels[stage]||stage||'待核实';
+}
+function contactRow(c){
+ const button=text('button','','contact-row');
+ button.type='button';
+ button.dataset.key=c.key;
+ if(c.key===lastSelection)button.setAttribute('aria-current','true');
+ button.onclick=()=>selectConversation(c.key);
+ button.onkeydown=event=>{
+   if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+   event.preventDefault();
+   (event.key==='ArrowDown'?button.nextElementSibling:button.previousElementSibling)?.focus();
+ };
+ const avatar=text('span',Array.from(c.name||'候')[0],'avatar');
+ avatar.setAttribute('aria-hidden','true');
+ const content=text('span','','contact-copy');
+ const title=text('span','','contact-title');
+ title.append(text('strong',c.name),text('span',c.jobTitle,'contact-job'));
+ const date=new Date(c.lastActivityAt);
+ if(c.lastActivityAt&&Number.isFinite(date.getTime())){
+   const options={timeZone:'Asia/Shanghai'};
+   const today=date.toLocaleDateString('zh-CN',options)===new Date().toLocaleDateString('zh-CN',options);
+   const stamp=text('time',new Intl.DateTimeFormat('zh-CN',{...options,...(today?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'numeric',day:'numeric'})}).format(date));
+   stamp.dateTime=date.toISOString();
+   stamp.title=fmt(c.lastActivityAt);
+   title.append(stamp);
+ }
+ const preview=text('span','','contact-preview');
+ if(c.humanHandoff)preview.append(text('span','待人工','contact-alert'));
+ preview.append(document.createTextNode(c.lastMessage?.text||c.summaryPreview||'暂无消息'));
+ content.append(title,preview);
+ button.append(avatar,content);
+ return button;
+}
+function renderList(){
+ if(!data)return;
+ const container=$('conversations'),focused=document.activeElement?.closest('.contact-row')?.dataset.key;
+ const list=filtered(),pages=Math.max(1,Math.ceil(list.length/PAGE_SIZE));
+ page=Math.min(page,pages-1);
+ const visible=list.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE);
+ if(!visible.some(c=>c.key===lastSelection))lastSelection=visible[0]?.key||null;
+ const hasFilters=['search','platform-filter','account-filter','stage-filter'].some(id=>$(id).value.trim());
+ $('reset-filters').hidden=!hasFilters;
+ container.replaceChildren(...visible.map(contactRow));
+ if(!list.length){
+   $('inbox').classList.remove('reading');
+   container.append(text('p',hasFilters?'没有符合条件的候选人':'暂无候选人会话','empty'));
+ }
+ if(focused)Array.from(container.children).find(row=>row.dataset.key===focused)?.focus({preventScroll:true});
+ $('total-label').textContent=data.metrics.total+' 个会话';
+ $('page-count').textContent=list.length+' 条 · '+(page+1)+' / '+pages+' 页';
+ $('previous').disabled=page===0;
+ $('next').disabled=page+1>=pages;
+ renderDetail(visible.find(c=>c.key===lastSelection));
 }
 let detailKey=null,detailVersion=null;
-function renderDetail(c){const e=$('detail');const version=c?JSON.stringify([c.key,c.messages,c.summaryPreview,c.lastOutbound,c.draft,c.submission,c.humanHandoff,c.assessmentDetail]):null;if(c&&version===detailVersion)return;const prior=e.querySelector('.history'),scroll=prior?.scrollTop||0,same=c?.key===detailKey;detailKey=c?.key||null;detailVersion=version;e.replaceChildren();if(!c){e.append(text('p','选择一条会话，查看沟通摘要和最近消息。','empty'));return;}
- e.append(text('h3',c.name+' · '+c.jobTitle),text('p',c.platformName+' / '+c.accountName,'sub'));
- const assessment=c.assessmentDetail;
- if(assessment){
-   if(assessment.reason){
-     const note=text('section','','assessment-reason');
-     note.append(text('strong','人工介入原因'),text('p',assessment.reason));
-     if(assessment.review)note.append(text('p','最近回检 · '+assessment.review,'sub'));
-     e.append(note);
-   }
-   const section=text('section','','assessment-details');
-   section.append(text('h4','基本达标信息 · '+assessment.conclusion));
-   const list=text('dl');
-   for(const row of assessment.rows){
-     const value=text('dd',row.value);
-     if(row.requirement)value.append(text('small','岗位要求 · '+row.requirement));
-     list.append(text('dt',row.label),value);
-   }
-   section.append(list);
-   const quotes=[...new Set(assessment.rows.map(row=>row.evidence).filter(Boolean))];
-   if(quotes.length){
-     const evidence=text('details');evidence.append(text('summary','查看判定依据'));
-     for(const quote of quotes)evidence.append(text('p',quote,'sub'));
-     section.append(evidence);
-   }
-   if(!assessment.rows.length)section.append(text('p','暂无已记录的筛选资料','sub'));
-   e.append(section);
+function renderDetail(c){
+ const pane=$('detail');
+ const version=JSON.stringify(c);
+ if(version===detailVersion)return;
+ const prior=pane.querySelector('.history');
+ const same=c&&detailKey===c.key;
+ const scroll=prior?.scrollTop||0;
+ const atEnd=!prior||prior.scrollHeight-prior.clientHeight-scroll<12;
+ const expanded=same&&pane.querySelector('.screening-notes')?.open;
+ const focusClass=same&&pane.contains(document.activeElement)?document.activeElement.className:null;
+ detailKey=c?.key;
+ detailVersion=version;
+ pane.replaceChildren();
+ if(!c){pane.append(text('p','选择一条会话查看消息','empty'));return;}
+ const header=text('div','','thread-head');
+ const back=text('button','‹ 返回列表','thread-back');
+ back.onclick=backToList;
+ const identity=text('div','','thread-identity');
+ identity.append(text('h2',c.name),text('span',stageName(c),'thread-stage'));
+ const assessment=c.assessmentDetail,rows=assessment?.rows||[];
+ header.append(back,identity,text('p',[c.jobTitle,c.platformName,c.accountName].filter(Boolean).join(' · '),'thread-job'));
+ const education=rows.find(row=>row.label==='在线教育记录'||row.label==='教育经历');
+ const facts=rows.filter(row=>['学历','毕业届别','学籍','专业'].includes(row.label)&&row.value!=='待核实');
+ if(facts.length||education){
+   const info=text('p','','thread-education');
+   info.append(text('span','教育经历'),document.createTextNode(education?.value||facts.map(row=>row.label==='毕业届别'?row.value+' 届':row.value).join(' · ')));
+   header.append(info);
  }
- e.append(text('div',c.summaryPreview,'summary-box'));
- const history=text('div','','history');for(const m of c.messages||[]){const bubble=text('div','','bubble '+m.direction);bubble.append(text('small',(m.direction==='incoming'?'候选人':m.direction==='outgoing'?'招聘方':'平台提示')+(m.observedTime?' · '+m.observedTime:'')),text('span',m.text||'非文本内容'));history.append(bubble);}if(!c.messages?.length)history.append(text('p','暂未读取对话详情','empty'));e.append(history);history.scrollTop=same?scroll:history.scrollHeight;
- if(c.lastOutbound)e.append(text('p','最近发送：'+(c.lastOutbound.receipt?.status||'未确认')+' · '+fmt(c.lastOutbound.receipt?.observedAt),'sub'));if(c.draft)e.append(text('h3','本地草稿'),text('p',c.draft,'text'));
- if(c.submission)e.append(text('p','收件：'+c.submission.attachments.map(f=>f.name).join('、'),'text'));
- e.append(action(c.humanHandoff?'打开人工处理区':'人工接管',()=>c.humanHandoff?showPage('handoff'):command('takeover',c)));
+ if(assessment?.reason){
+   const reason=text('div','','thread-reason');
+   reason.append(text('strong','人工介入原因'),text('span',assessment.reason));
+   header.append(reason);
+ }
+ const notes=text('details','','screening-notes');
+ notes.open=!!expanded;
+ const toggle=text('summary','','screening-toggle');
+ toggle.append(text('span','初筛 · '+(assessment?.conclusion||'待核实')),text('span','查看依据','toggle-label'));
+ notes.append(toggle);
+ const fields=text('dl','','screening-fields');
+ for(const row of rows){
+   const value=text('dd',row.value);
+   if(row.requirement)value.append(text('small','岗位要求 · '+row.requirement));
+   if(row.evidence)value.append(text('small',row.evidence));
+   fields.append(text('dt',row.label),value);
+ }
+ notes.append(fields);
+ if(assessment?.review)notes.append(text('p','最近回检 · '+assessment.review,'sub'));
+ if(c.summaryPreview)notes.append(text('p',c.summaryPreview,'sub'));
+ if(c.submission)notes.append(text('p','收件 · '+c.submission.attachments.map(f=>f.name).join('、'),'sub'));
+ if(c.lastOutbound)notes.append(text('p','最近发送 · '+(c.lastOutbound.receipt?.status||'未确认')+' · '+fmt(c.lastOutbound.receipt?.observedAt),'sub'));
+ header.append(notes);
+ const history=text('div','','history');
+ history.tabIndex=0;
+ history.setAttribute('aria-label','最近消息');
+ for(const m of c.messages||[]){
+   const direction=['incoming','outgoing'].includes(m.direction)?m.direction:'system';
+   const item=text('div','','thread-message '+direction);
+   const label=direction==='incoming'?c.name:direction==='outgoing'?'招聘方':'平台提示';
+   item.append(text('small',[label,m.observedTime].filter(Boolean).join(' · ')),text('p',m.text||'非文本消息','message-body'));
+   history.append(item);
+ }
+ if(!history.childElementCount)history.append(text('p','暂未读取到聊天记录','empty'));
+ const footer=text('div','','thread-footer');
+ if(c.draft)footer.append(text('div','本地草稿 · '+c.draft,'text'));
+ const controls=text('div','','thread-actions');
+ controls.append(text('span',c.quietUntil>Date.now()?'正在合并近期来信':c.humanHandoff?'当前由人工处理':'','sub'));
+ controls.append(action(c.humanHandoff?'打开人工处理区':'人工接管',()=>c.humanHandoff?showPage('handoff'):command('takeover',c)));
+ footer.append(controls);
+ pane.append(header,history,footer);
+ history.scrollTop=same&&!atEnd?scroll:history.scrollHeight;
+ if(typeof focusClass==='string'&&focusClass)Array.from(pane.querySelectorAll('summary,button,[tabindex]')).find(el=>el.className===focusClass)?.focus({preventScroll:true});
 }
-function renderHandoffs(){const e=$('handoffs');if(e.contains(document.activeElement)&&document.activeElement?.tagName==='TEXTAREA')return;e.replaceChildren();const candidates=data.conversations.filter(c=>c.humanHandoff);if(!candidates.length){e.append(text('p','暂无需要人工回复的会话','empty'));return;}
+function renderHandoffs(){const e=$('handoffs');if(e.contains(document.activeElement)||e.querySelector('[aria-busy="true"]'))return;e.replaceChildren();const candidates=data.conversations.filter(c=>c.humanHandoff);if(!candidates.length){e.append(text('p','暂无需要人工回复的会话','empty'));return;}
  for(const c of candidates){const box=text('div','','handoff');box.append(text('h3',`${c.name} · ${c.jobTitle}`),text('p',c.accountId+' · 会话编号 '+c.conversationRef,'sub'),text('p',c.handoff?.reason||'需人工核实','text'));
  const review=c.handoff?.autoResumeBlocked?'发送或身份待核验，不能因超时恢复':c.handoff?.draftPresent?'有人工草稿，暂不自动接管':c.handoff?.replyQueued?'人工回复已排队':c.handoff?.autoReviewAt?'10分钟未回复后自动回检 · '+fmt(c.handoff.autoReviewAt):'等待符合规则的上下文';box.append(text('p',review,'sub'));if(c.handoff?.reviewReason)box.append(text('p','最近回检：'+c.handoff.reviewReason,'sub'));
- const history=document.createElement('details');history.append(text('summary','查看最近消息'));for(const m of c.messages||[])history.append(text('p',(m.direction==='incoming'?'候选人：':'招聘方：')+(m.text||''),'text'));box.append(history);const input=document.createElement('textarea');input.maxLength=1500;input.placeholder='输入核实后的回复';input.value=drafts.get(c.key)||'';input.oninput=()=>draftInput(c,input.value);box.append(input);const actions=text('div','','bar');actions.append(action(c.handoff?.replyQueued?'回复已排队':'发送人工回复',async()=>{if(!input.value.trim())throw Error('请填写回复');await command('human-reply',c,{text:input.value.trim(),fingerprint:c.fingerprint});drafts.delete(c.key);},true),action('清除草稿',async()=>{input.value='';drafts.delete(c.key);await reportDraft(c,false);banner('草稿已清除，10分钟后按规则回检。');}),action('恢复自动流程',()=>command('resume-conversation',c)));box.append(actions);e.append(box);}
+ const history=document.createElement('details');history.append(text('summary','查看最近消息'));for(const m of c.messages||[])history.append(text('p',(m.direction==='incoming'?'候选人：':'招聘方：')+(m.text||''),'text'));box.append(history);const input=document.createElement('textarea');input.maxLength=1500;input.placeholder='输入核实后的回复';input.setAttribute('aria-label','回复 '+c.name);input.setAttribute('aria-describedby','handoff-guidance');input.value=drafts.get(c.key)||'';input.oninput=()=>draftInput(c,input.value);box.append(input);const actions=text('div','','bar');actions.append(action(c.handoff?.replyQueued?'回复已排队':'发送人工回复',async()=>{if(!input.value.trim())throw Error('请填写回复');const receipt=await command('human-reply',c,{text:input.value.trim(),fingerprint:c.fingerprint});if(receipt?.ok){drafts.delete(c.key);input.value='';}},true),action('清除草稿',async()=>{input.value='';drafts.delete(c.key);await reportDraft(c,false);banner('草稿已清除，10分钟后按规则回检。');}),action('恢复自动流程',()=>command('resume-conversation',c)));box.append(actions);e.append(box);}
 }
 function render(payload){data=payload;const rt=data.status.runtime||{},health=!data.status.running?'stopped':!data.status.responsive?'disconnected':rt.health;$('health').textContent=labels[health]||health;const dot=$('status-dot');dot.className='status-dot '+(['observing','connected'].includes(health)?'good':['disconnected','error'].includes(health)?'danger':'warn');$('updated').textContent='北京时间 '+fmt(data.checkedAt)+' · '+(rt.sendEnabled?'自动处理已启用':'草稿模式');$('connection').textContent=rt.lastError?'连接提示：'+rt.lastError:'';
- const metrics=[['今日新增','todayNew','首次纳入沟通','today'],['昨日新增','yesterdayNew','首次纳入沟通','yesterday'],['当前沟通','communicating','未结束的会话','active'],['待回复','pendingReply','候选人已来信','reply'],['待人工处理','humanReview','异常或配置待补齐','human'],['待批改','awaitingReview','材料齐备','awaiting_review']];$('metrics').replaceChildren(...metrics.map(([label,key,hint,filter])=>{const card=text('div','','metric'),button=document.createElement('button');button.title='查看'+label;button.append(text('span',label,'label'),document.createElement('br'),text('strong',data.metrics[key]),text('span',hint,'hint'));button.onclick=()=>{showPage('overview');$('stage-filter').value=filter;page=0;renderList();};card.append(button);return card;}));
+ const focusedMetric=document.activeElement?.dataset.metric;
+ const metrics=[['今日新增','todayNew','首次纳入沟通','today'],['昨日新增','yesterdayNew','首次纳入沟通','yesterday'],['当前沟通','communicating','未结束的会话','active'],['待回复','pendingReply','候选人已来信','reply'],['待人工处理','humanReview','异常或配置待补齐','human'],['待批改','awaitingReview','材料齐备','awaiting_review']];$('metrics').replaceChildren(...metrics.map(([label,key,hint,filter])=>{const card=text('div','','metric'),button=document.createElement('button');button.title='查看'+label;button.dataset.metric=filter;button.append(text('span',label,'label'),document.createElement('br'),text('strong',data.metrics[key]),text('span',hint,'hint'));button.onclick=()=>{showPage('overview');$('stage-filter').value=filter;page=0;renderList();};card.append(button);return card;}));if(focusedMetric)Array.from($('metrics').querySelectorAll('button')).find(button=>button.dataset.metric===focusedMetric)?.focus({preventScroll:true});
+ const handoffCount=data.metrics.humanReview||0;$('handoff-count').textContent=handoffCount;$('handoff-count').hidden=!handoffCount;
  $('metric-definition').textContent=`统计口径：Asia/Shanghai；新增按首次纳入日期计算，${data.metrics.unknownStart} 条历史记录无首次时间。已移除 ${data.metrics.archivedTotal||0} 条：超3天 ${data.metrics.archivedInactive||0}、明确拒绝 ${data.metrics.archivedDeclined||0}、不符合要求 ${data.metrics.archivedNotQualified||0}。移除后不再巡查或回检。`;
- const platforms=data.platforms||[];options('platform-filter',platforms,'全部平台');options('account-filter',platforms.flatMap(p=>p.accounts),'全部账号');$('platform-summary').replaceChildren(...platforms.map(p=>{const e=text('div');e.append(text('strong',p.name),text('span',p.connected?'运行中':'待连接'));return e;}));
+ const platforms=data.platforms||[];options('platform-filter',platforms,'全部平台');options('account-filter',platforms.flatMap(p=>p.accounts),'全部账号');$('platform-summary').replaceChildren(...platforms.map(p=>{const e=text('div');e.append(text('strong',p.name),text('span',p.connected?'已连接':'待连接',p.connected?'connected':''));return e;}));
  renderList();if(pageName==='handoff')renderHandoffs();
  const ex=$('external');ex.replaceChildren(text('h3','问卷'),text('p',data.assessment.message,'sub'),text('h3','材料回收'),text('p',data.mailbox.message||labels[data.mailbox.status]||data.mailbox.status,'sub'));for(const a of data.mailbox.accounts||[])ex.append(text('p',a.id+' · '+(labels[a.status]||a.status),'sub'));
  $('notifications').replaceChildren(...data.notifications.slice().reverse().slice(0,12).map(n=>{const e=text('div','','notice');e.append(text('div',n.displayReason||n.reason||n.displayType||n.type),text('small',fmt(n.at),'sub'));return e;}));if(!data.notifications.length)$('notifications').append(text('p','暂无通知','empty'));
  const fresh=data.notifications.filter(n=>!seen.has(n.key));if(initialized&&fresh.length){banner('有 '+fresh.length+' 条新通知');if(notify&&Notification.permission==='granted')new Notification('招聘工作台有新待办',{body:'请打开本地工作台查看'});}seen=new Set(data.notifications.map(n=>n.key));initialized=true;
  if(savedRevision){$('reload-status').textContent=rt.assessmentRevision===savedRevision?'服务已生效':'已保存，等待服务生效…';}
 }
-async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error();render(await r.json());}catch{$('health').textContent='连接失败';$('status-dot').className='status-dot danger';$('connection').textContent='展示数据可能已过期，请检查服务。';}}
+function resetFilters(){for(const id of ['search','platform-filter','account-filter','stage-filter'])$(id).value='';page=0;syncSearchClear();renderList();$('search').focus();}
+$('reset-filters').onclick=resetFilters;
+async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error();render(await r.json());}catch{$('health').textContent='连接失败';$('status-dot').className='status-dot danger';$('connection').replaceChildren(text('span',data?'连接中断，当前展示上次读取的数据。':'暂时无法读取工作台数据。'),action('重新连接',refresh));if(!data){$('metrics').replaceChildren(text('div','招聘统计暂不可用','empty'));$('conversations').replaceChildren(text('p','连接恢复后将显示候选人会话','empty'));$('detail').replaceChildren(text('p','等待工作台重新连接','empty'));}}}
 function applySettings(s){settingsRevision=s.revision;$('assessment-url').value=s.assessment.url||'';dirty=false;$('link-expiry').textContent=s.assessment.expiresAt?'到期时间（北京时间）：'+fmt(s.assessment.expiresAt)+(s.assessment.usable?'':' · 已过期或即将过期'):'当前链接未提供明确到期时间';const status=$('settings-status');status.replaceChildren(text('h3','收件监控'));for(const m of s.mailboxes||[])status.append(text('p',`${m.address||m.id}：${m.enabled?'已启用':'未启用'}；服务器${m.hostConfigured?'已填':'未填'}，授权码${m.passwordConfigured?'已填':'未填'}`,'sub'));status.append(text('h3','模型'),text('p',s.model.configured?'参数已配置（密钥不回显）':'参数未完整配置','sub'));}
 async function loadSettings(){try{const r=await fetch('/api/settings',{headers:{'X-CSRF-Token':token},cache:'no-store'});const s=await r.json();if(!r.ok)throw Error(errors[s.error]||s.error);applySettings(s);}catch(e){$('save-result').textContent=e.message;}}
 let globalStageNotes={};

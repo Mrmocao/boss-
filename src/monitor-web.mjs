@@ -50,6 +50,7 @@ export const dashboardHtml=await readFile(new URL('./web/dashboard.html',import.
 const javascript=await readFile(new URL('./web/dashboard.js',import.meta.url),'utf8');
 const portfolioHtml=await readFile(new URL('./web/portfolio.html',import.meta.url),'utf8');
 const portfolioScript=await readFile(new URL('./web/portfolio.js',import.meta.url),'utf8');
+const stylesheets=new Map(await Promise.all(['theme.css','dashboard.css'].map(async name=>['/'+name,await readFile(new URL('./web/'+name,import.meta.url),'utf8')])));
 export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots={},monitorControl,settingsPath,jobProfilesFile=jobProfilesPath,verifyDownload}={}){
   const defaultAccount=String(root).split(/[\\/]/).at(-1);
   function accountRoot(id){
@@ -65,6 +66,7 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
     if(req.headers.host!==`127.0.0.1:${server.address().port}`||(req.headers.origin&&req.headers.origin!==origin))return json(403,{error:'LOCAL_ORIGIN_REQUIRED'});
     try {
       const requestUrl=new URL(req.url,origin);
+      if(req.method==='GET'&&stylesheets.has(requestUrl.pathname)){res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});res.end(stylesheets.get(requestUrl.pathname));return;}
       if(req.method==='GET'&&requestUrl.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(dashboardHtml.replace('__CSRF_TOKEN__',token));return;}
       if(req.method==='GET'&&req.url==='/dashboard.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end(javascript);return;}
       if(req.method==='GET'&&requestUrl.pathname==='/portfolio'){

@@ -8,6 +8,14 @@ test('local dashboard blocks foreign origin, write CSRF, arbitrary commands and 
  const root=await mkdtemp(join(tmpdir(),'dashboard-http-'));const server=await startMonitorWeb({port:0,root});
  t.after(async()=>{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});});const origin=`http://127.0.0.1:${server.address().port}`;
  const page=await (await fetch(origin)).text();const token=/name="csrf" content="([a-f0-9]+)"/.exec(page)[1];
+ for(const path of ['/theme.css','/dashboard.css']){
+   assert.ok(page.includes(`href="${path}"`));
+   const stylesheet=await fetch(origin+path);
+   assert.equal(stylesheet.status,200);
+   assert.match(stylesheet.headers.get('Content-Type'),/^text\/css/);
+   assert.ok((await stylesheet.text()).length>100);
+   assert.equal((await fetch(origin+path,{headers:{Origin:'https://evil.example'}})).status,403);
+ }
  assert.equal((await fetch(origin+'/health')).status,200);assert.equal((await fetch(origin+'/api/state',{headers:{Origin:'https://evil.example'}})).status,403);
  assert.equal((await fetch(origin+'/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,403);
  assert.equal((await fetch(origin+'/api/command',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-CSRF-Token':token},body:JSON.stringify({command:'arbitrary-send'})})).status,400);
