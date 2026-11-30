@@ -134,7 +134,12 @@ export function planWorkflow(c,a,policy,config,intents={}) {
   if(policy.job?.status==='dynamic' && (c.pendingAttachmentGuidance || c.detail?.attachmentRequests?.some(r=>r.status==='pending')))return handoff('动态岗位收到附件请求，请人工核实投递渠道');
   if(c.pendingAttachmentGuidance)return send('S7',text('S7',{EMAIL:policy.rules.questionnaire.collection_email}),c.pendingAttachmentGuidance.nextStage);
   if((c.detail?.attachmentRequests||[]).some(r=>r.status==='pending'))return {type:'reject_attachment',messageId:'S7',text:text('S7',{EMAIL:policy.rules.questionnaire.collection_email}),nextStage:wf.stage};
-  if(wf.stage==='waiting_email'||wf.stage==='submission_incomplete')return {type:'wait',reason:'等待邮箱中的真实附件回执'};
+  if(wf.stage==='waiting_email'||wf.stage==='submission_incomplete'){
+    const sent=Object.values(intents).findLast(i=>i.conversationId===c.id&&i.messageId==='S3'&&i.status==='sent_confirmed');
+    // Collection questions can refer to the instructions already delivered. Signed download links may expire.
+    const collectionGuidance=sent?.text?.replace(/https?:\/\/[^\s，。]+/g,'').trim();
+    return {type:'wait',reason:'等待邮箱中的真实附件回执',collectionGuidance};
+  }
   if(wf.stage==='assessment_file_sent')return handoff('试题文件已送达，回收说明尚未确认，请人工核对；禁止重发文件');
   if(wf.stage==='waiting_consent'||wf.stage==='test_pending') {
     const s1=Object.values(intents).find(i=>i.conversationId===c.id&&i.status==='sent_confirmed'&&i.messageId==='S1');
@@ -150,8 +155,8 @@ export function planWorkflow(c,a,policy,config,intents={}) {
     const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
     const subjectNote=`\n邮件主题请写：姓名-岗位-提交日期（例如：${c.name}-${c.jobTitle}-${today}，日期按实际提交当天填写）。`;
     const emailSubjectFormat='name-job-submission-date';
-    if(fileDelivery)return {type:'send_file',messageId:'S3',delivery:'file',filePath:config.assessment.filePath,text:text('S3_FILE',{EMAIL:policy.rules.questionnaire.collection_email})+subjectNote,nextStage:'waiting_email',receiptToken:token,emailSubjectFormat};
-    return {...send('S3',text('S3',{TEST_LINK:questionnaireUrl(config),EMAIL:policy.rules.questionnaire.collection_email})+subjectNote,'waiting_email'),receiptToken:token,emailSubjectFormat};
+    if(fileDelivery)return {type:'send_file',messageId:'S3',delivery:'file',filePath:config.assessment.filePath,text:text('S3_FILE',{EMAIL:policy.rules.questionnaire.collection_email})+subjectNote,nextStage:'waiting_email',receiptToken:token,emailSubjectFormat,subjectNote};
+    return {...send('S3',text('S3',{TEST_LINK:questionnaireUrl(config),EMAIL:policy.rules.questionnaire.collection_email})+subjectNote,'waiting_email'),receiptToken:token,emailSubjectFormat,subjectNote};
   }
   if(policy.job?.status==='dynamic')return planDynamic(c,a,policy.job,text('S1'));
   const result=screenCandidate(a,policy);

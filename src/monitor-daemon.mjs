@@ -241,7 +241,7 @@ export async function runMonitor({once = false, root = monitorRoot, config,
           c.needsDetail=true;if(config.mode==='automatic'){recoverWorkflow(c,state.sentIntents);if(c.pendingAt!==null)c.pendingAt=Date.now();}
         }
       state.runtime = {...state.runtime, pid:process.pid, runId, startedAt:iso(), stoppedAt:null, health:'starting', mode:config.mode,
-        profile:config.profile, sendEnabled:config.mode==='automatic'&&config.allowSend, modelEnabled:!!config.model.enabled,
+        profile:config.profile, replyMode:config.mode==='automatic'?'llm_first':'draft', sendEnabled:config.mode==='automatic'&&config.allowSend, modelEnabled:!!config.model.enabled,
         handoffAutoResumeEnabled:config.autoResumeHandoff===true,humanReplyTimeoutMs:config.humanReplyTimeoutMs||HUMAN_REPLY_TIMEOUT_MS,
         modelReady:!!config.model.enabled && getModelSettings(config).ready,
         capabilities:config.mode==='automatic'?{quietPeriodMs:config.debounceMs,assessmentDelivery:config.assessment?.delivery||'file',assessmentFileConfigured:!!config.assessment?.filePath,assessmentLinkReady:!!questionnaireUrl(config),assessmentExpiresAt:questionnaireExpiresAt(config),mailbox:'awaiting_configuration'}:undefined};
@@ -319,13 +319,14 @@ export async function runMonitor({once = false, root = monitorRoot, config,
                 }
                 const {config:jobConfig,policy:jobPolicy}=contextForJob(config,policy,current.jobTitle);
                 analysis=await analyzer({config:jobConfig,conversation:current,policy:jobPolicy});
+                await store.transaction(s=>{s.runtime.heartbeatAt=iso();});
                 const planned=planWorkflow(current,analysis,jobPolicy,jobConfig,store.snapshot().sentIntents);
                 const plan=await composeRecruiterReply(planned,current,analysis,jobConfig);
                 snapshot=await browser.poll({force:true});await store.transaction(s=>ingestSnapshot(s,snapshot,config));
                 await processCommands(store,browser,root,runId,config);
                 current=store.snapshot().conversations[c.id];
                 if(current.fingerprint!==fingerprint||!dueConversations(store.snapshot(),config).some(x=>x.id===c.id))continue;
-                if(jobPolicy.job?.status==='dynamic'||jobPolicy.job?.delivery==='automatic'){
+                if(jobPolicy.job){
                   const latest=(await readJobProfiles()).jobs.find(job=>job.acceptedTitles.includes(current.jobTitle));
                   if(JSON.stringify(latest)!==JSON.stringify(jobPolicy.job))continue;
                 }

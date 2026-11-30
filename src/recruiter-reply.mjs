@@ -2,13 +2,14 @@ import {buildModelContext} from './monitor-model.mjs';
 import {portfolioTemplates} from './portfolio-workflow.mjs';
 import {modelJson} from './dynamic-flow.mjs';
 
-const conversational=new Set(['S1','S4','S6','S7','DECLINE_TEST','PORTFOLIO_INVITE','FLOW_REPLY']);
+const automaticTextActions=new Set(['send','send_file','reject_attachment']);
 const originals=new WeakMap();
 export const verifiedRecruiterReply=plan=>originals.has(plan);
 export const originalReply=plan=>originals.get(plan)??plan.text;
 
 const writer=[
   '你以公司招聘专员的口吻在 BOSS 与候选人交流。对方纠正之前的说法时，先承认表述不准确，再解释实际条件，不重复上一条回复。直接接上对方最近的话，简短、自然、尊重，不虚构姓名、人工经历或承诺。',
+  '明确同意问卷后按 S3 发题，不把同意误当作致谢。邮件主题由程序附加。文件模式的说明仅在文件送达后显示。附件请求走 S7，讲明投递渠道。身份询问应坦诚说明自己是自动化招聘助手。',
   '岗位动作和已核实的判定原因已给出。结合上下文写本次回复，参考话术只用来核对业务内容。只追问仍缺的信息。',
   '婉拒时说明实际不匹配点；届别不符要准确区分岗位和候选人的毕业年份，不暗示在读生已经毕业。',
   '邀请投递时保留岗位说明、投递渠道、材料名称和下一步。保留所有原始邮箱和链接，前后用中文标点或空格隔开。',
@@ -27,13 +28,18 @@ function destinations(text){
 export async function composeRecruiterReply(plan,conversation,analysis,config,fetchImpl=fetch){
   const stage=conversation.workflow?.stage;
   const waiting=plan.type==='wait'&&['waiting_email','submission_incomplete'].includes(stage);
-  if(conversation.human_handoff||plan.humanReply||(!waiting&&(plan.type!=='send'||!conversational.has(plan.messageId))))return plan;
+  if(conversation.human_handoff||plan.humanReply||(!waiting&&(!automaticTextActions.has(plan.type)||typeof plan.text!=='string')))return plan;
   const job=config.jobProfiles?.jobs.find(j=>j.acceptedTitles.includes(conversation.jobTitle));
-  const guidance=waiting&&job?.status==='manual_portfolio'?portfolioTemplates(job.prompt).S2:undefined;
-  const input={context:buildModelContext(conversation),facts:analysis,jobRequirements:job?.requirements?.slice(0,6000),action:plan.nextStage,
-    reason:plan.reason||plan.screening?.reason,missing:plan.questions,reference:waiting?guidance:plan.text};
+  const guidance=waiting&&job?.status==='manual_portfolio'?portfolioTemplates(job.prompt).S2:plan.collectionGuidance;
+  const subjectNote=plan.subjectNote||'';
+  const reference=subjectNote?plan.text.slice(0,-subjectNote.length):plan.text;
+  const input={context:buildModelContext(conversation),facts:analysis,jobRequirements:job?.requirements?.slice(0,6000),action:plan.messageId,stageAfterReply:plan.nextStage,delivery:plan.delivery,
+    reason:plan.reason||plan.screening?.reason,missing:plan.questions,reference:waiting?guidance:reference};
+  if(plan.type==='send_file')input.deliveryContext='请预写文件送达后的收件说明。程序将在送达回执核实后才发送这段文字。候选人已明确同意问卷，回复请直接说明完成后投递的材料与邮箱。';
   const instruction=waiting?writer+' 当前正在等待收件。仅在对方明确询问岗位或投递问题时作答，并用 evidence 字段逐字引用 reference 中的依据。无依据的问题转人工。不得确认已收到材料或进入下一步；仅致谢或告知已发送时静默。':writer;
+  const needsConfiguredReply=plan.messageId==='S3'||plan.messageId==='IDENTITY'||plan.type==='reject_attachment';
   function fallback(source){
+    if(needsConfiguredReply)return {...plan,replySource:source};
     const latest=input.context.messages.findLast(message=>message.direction==='incoming')?.text.trim()||'';
     if(/^(好[的啊]?|收到|谢谢[您你]?|感谢|了解了|再见)[！!。～~\s]*$/.test(latest)&&plan.messageId!=='DECLINE_TEST')
       return {type:'wait',reason:'本轮来信为收尾回应',replySource:source};
@@ -55,6 +61,7 @@ export async function composeRecruiterReply(plan,conversation,analysis,config,fe
   }
   try{
     const generated=await modelJson(config,instruction,input,fetchImpl);
+    if(generated.action==='wait'&&needsConfiguredReply)return fallback('rule_validation');
     if(['wait','handoff'].includes(generated.action)){
       const reason=String(generated.reason||'本轮来信需要核实').slice(0,300);
       return {type:generated.action,reason,replySource:'llm'};
@@ -62,17 +69,18 @@ export async function composeRecruiterReply(plan,conversation,analysis,config,fe
     if(generated.action!=='reply')return {type:'handoff',reason:'接待模型未给出明确处理方式'};
     const reply=typeof generated.reply==='string'?generated.reply.trim():'';
     const years=input.reason?.match(/20\d{2}/g)||[];
+    if(plan.messageId==='IDENTITY'&&!/自动化助手|招聘助手.{0,4}AI|AI.{0,5}助手|人工智能助手|自动回复助手/i.test(reply))return fallback('rule_validation');
     const urls=destinations(reply);
     if(waiting){
       if(typeof generated.evidence!=='string'||!generated.evidence.trim()||!guidance?.includes(generated.evidence)
           ||(urls&&urls.split('\n').some(url=>!destinations(guidance).split('\n').includes(url))))
         return {type:'handoff',reason:'收件跟进问题缺少可核实的岗位说明'};
-    }else if(urls!==destinations(plan.text))return fallback('rule_validation');
-    if(!reply||reply.length>1500||years.some(y=>!reply.includes(y)))return fallback('rule_validation');
+    }else if(urls!==destinations(reference))return fallback('rule_validation');
+    if(!reply||reply.length+subjectNote.length>1500||years.some(y=>!reply.includes(y)))return fallback('rule_validation');
     const review=await modelJson(config,reviewer,{...input,reply},fetchImpl);
     if(review.ok!==true)return fallback('rule_validation');
     const outgoing=waiting?{type:'send',messageId:'RECRUITING_ANSWER',nextStage:stage}:plan;
-    const composed=Object.freeze({...outgoing,text:reply,replySource:'llm'});
+    const composed=Object.freeze({...outgoing,text:reply+subjectNote,replySource:'llm'});
     originals.set(composed,plan.text??'RECRUITING_ANSWER');
     return composed;
   }catch{

@@ -59,3 +59,40 @@ test('waiting for materials allows sourced answers and keeps the collection stag
     assert.equal(result.type,'handoff');
   }
 });
+
+test('questionnaire link, file and attachment plans retain their delivery action and fixed instructions',async()=>{
+  const c={...candidate,messages:[{direction:'incoming',text:'好'}]};
+  const subjectNote='\n邮件主题请写：姓名-岗位-提交日期。';
+  for(const type of ['send','send_file','reject_attachment']){
+    const questionnaire=type!=='reject_attachment';
+    const address='hr@example.com';
+    const link=type==='send'?' https://example.com/test.xlsx?Expires=2000000000&Signature=x%2By':'';
+    const body='请把问卷和简历发到 '+address+'。'+link;
+    const reply='好的，填好问卷后，请和简历一起发到 '+address+'。'+link;
+    const original={type,messageId:questionnaire?'S3':'S7',delivery:type==='send_file'?'file':undefined,
+      nextStage:questionnaire?'waiting_email':'screening',receiptToken:'a',text:body+(questionnaire?subjectNote:''),
+      subjectNote:questionnaire?subjectNote:undefined};
+    const result=await composeRecruiterReply(original,c,{},config,model({action:'reply',reply},{ok:true}));
+    assert.equal(result.replySource,'llm');
+    assert.equal(result.type,type);
+    assert.equal(result.text,reply+(questionnaire?subjectNote:''));
+    assert.equal(result.receiptToken,original.receiptToken);
+    const fallback=await composeRecruiterReply(original,c,{},config,model({action:'wait'}));
+    assert.equal(fallback.text,original.text);
+    assert.equal(fallback.type,type);
+  }
+});
+
+test('identity replies disclose automation and questionnaire follow-ups use this conversation’s confirmed instructions',async()=>{
+  const identity={type:'send',messageId:'IDENTITY',text:'我是自动化招聘助手。'};
+  const misleading=await composeRecruiterReply(identity,candidate,{},config,model({action:'reply',reply:'我是人工专员。'}));
+  assert.equal(misleading.text,identity.text);
+  const c={id:'this',jobTitle:'数值策划',workflow:{stage:'waiting_email'},messages:[{direction:'incoming',text:'请问问卷交到哪里？'}]};
+  const instructions='问卷和简历请发到 hr@example.com。';
+  const receipt={conversationId:'this',messageId:'S3',status:'sent_confirmed',text:instructions};
+  const wait=planWorkflow(c,{concern:{kind:'none'}},{},{},{a:receipt,b:{...receipt,conversationId:'other',text:'其他会话'},c:{...receipt,status:'prepared',text:'未发送'}});
+  assert.equal(wait.collectionGuidance,instructions);
+  const result=await composeRecruiterReply(wait,c,{},config,model({action:'reply',reply:instructions,evidence:'问卷和简历'},{ok:true}));
+  assert.equal(result.replySource,'llm');
+  assert.equal(result.nextStage,'waiting_email');
+});
