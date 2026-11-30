@@ -55,16 +55,22 @@ export async function composeRecruiterReply(plan,conversation,analysis,config,fe
     if(waiting&&/[?？]|请问|哪里|怎么|哪个|多久|能否/.test(latest))
       return {type:'handoff',reason:'候选人有待答问题，自动答复未能完成核实',replySource:source};
     // With no usable model reply, only use the configured wording for an identifiable recruiting exchange.
-    if(latest&&!/岗位|职位|实习|求职|简历|作品|投递|毕业|在读|[0-9]{2}届|专业|问卷|测评|本科|大专|硕士|考虑|意向|^([您你]好|您好boss)[！!。～~\s]*$/i.test(latest))
+    if(latest&&!/岗位|职位|实习|求职|招聘|招人|还有|应聘|申请|简历|作品|投递|毕业|在读|[0-9]{2}届|专业|问卷|测评|本科|大专|硕士|考虑|意向|能否|可以吗|请问|^([您你]好|您好boss)[！!。～~\s]*$/i.test(latest))
       return {type:'handoff',reason:'本轮来信超出可核实的兜底话术，请人工确认',replySource:source};
     return {...plan,replySource:source};
   }
   try{
     const generated=await modelJson(config,instruction,input,fetchImpl);
     if(generated.action==='wait'&&needsConfiguredReply)return fallback('rule_validation');
-    if(['wait','handoff'].includes(generated.action)){
-      const reason=String(generated.reason||'本轮来信需要核实').slice(0,300);
-      return {type:generated.action,reason,replySource:'llm'};
+    if(generated.action==='wait'){
+      const reason=String(generated.reason||'本轮来信为收尾回应').slice(0,300);
+      return {type:'wait',reason,replySource:'llm'};
+    }
+    if(generated.action==='handoff'){
+      // The planner has already isolated sensitive or unverifiable topics. A writer
+      // handoff on an ordinary planned branch must fall back to that branch instead
+      // of turning a routine candidate question into a human task.
+      return fallback('llm_boundary');
     }
     if(generated.action!=='reply')return {type:'handoff',reason:'接待模型未给出明确处理方式'};
     const reply=typeof generated.reply==='string'?generated.reply.trim():'';

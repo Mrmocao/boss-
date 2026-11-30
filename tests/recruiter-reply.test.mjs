@@ -31,13 +31,14 @@ test('cohort refusal and its fallback explain both years while preserving the ve
   }
 });
 
-test('silence and handoff never carry a send action or advance the workflow',async()=>{
-  for(const action of ['wait','handoff']){
-    const result=await composeRecruiterReply(plan,candidate,analysis,config,model({action,reason:'本轮来信说明'}));
-    assert.equal(result.type,action);
-    assert.equal(result.text,undefined);
-    assert.equal(result.nextStage,undefined);
-  }
+test('ordinary planned branches keep automatic fallback when the writer asks for handoff',async()=>{
+  const result=await composeRecruiterReply(plan,candidate,analysis,config,model({action:'handoff',reason:'需要人工判断'}));
+  assert.equal(result.type,'send');
+  assert.equal(result.nextStage,'rejected_screening');
+  assert.match(result.text,/2027.*2029/);
+  const closing=await composeRecruiterReply(plan,{...candidate,messages:[{direction:'incoming',text:'谢谢，收到。'}]},analysis,config,model({action:'wait',reason:'候选人已收尾'}));
+  assert.equal(closing.type,'wait');
+  assert.equal(closing.text,undefined);
 });
 
 test('waiting for materials allows sourced answers and keeps the collection stage',async()=>{
@@ -95,4 +96,15 @@ test('identity replies disclose automation and questionnaire follow-ups use this
   const result=await composeRecruiterReply(wait,c,{},config,model({action:'reply',reply:instructions,evidence:'问卷和简历'},{ok:true}));
   assert.equal(result.replySource,'llm');
   assert.equal(result.nextStage,'waiting_email');
+});
+
+test('routine availability questions ask for missing facts instead of escalating',async()=>{
+  const routineAnalysis={portfolioFacts:{majorType:fact('非对口'),intent:fact('询问是否还有招聘')},concern:{kind:'none'}};
+  const routine={jobTitle:'原画实习',messages:[{direction:'incoming',text:'您好，请问还有招聘吗'}]};
+  const routinePlan=planWorkflow(routine,routineAnalysis,{job},config);
+  assert.equal(routinePlan.messageId,'S6');
+  const result=await composeRecruiterReply(routinePlan,routine,routineAnalysis,config,model({action:'handoff',reason:'普通问题'}));
+  assert.equal(result.type,'send');
+  assert.equal(result.nextStage,'waiting_clarification');
+  assert.match(result.text,/学历|专业|在读|毕业/);
 });
