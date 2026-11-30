@@ -20,7 +20,12 @@ function handoff(record,reason) {
   record.note = reason;
 }
 function draft(record,step,note,job) {
-  record.pending = {step,text:portfolioTemplates(job.prompt)[step]};
+  let text=portfolioTemplates(job.prompt)[step];
+  if(step==='S3'){
+    const decision=screenPortfolio(job,record.facts||{},record.asked);
+    text=text.replace('{筛选说明}',()=>decision.step==='S3'?decision.note:'目前的教育背景与岗位要求不匹配。');
+  }
+  record.pending={step,text};
   record.note = note;
 }
 async function transition(record,job,input,analyze) {

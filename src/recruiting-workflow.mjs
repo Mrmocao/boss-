@@ -127,7 +127,7 @@ export function planWorkflow(c,a,policy,config,intents={}) {
       return send('S6',templates.S5+(missing.length?'也请补充'+missing.join('和')+'。':''),'waiting_clarification');
     }
     if(step==='S3'||step==='S4'){
-      return send('S4',templates[step],'rejected_screening');
+      return {...send('S4',templates[step].replace('{筛选说明}',()=>note),'rejected_screening'),reason:note};
     }
     return {...send('PORTFOLIO_INVITE',templates.S2,'waiting_email'),portfolioJobId:job.id,screening:{outcome:'pass',reason:note}};
   }

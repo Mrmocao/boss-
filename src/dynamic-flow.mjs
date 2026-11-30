@@ -74,7 +74,7 @@ export function planDynamic(c,analysis,job,questionnaireText) {
     screening:{outcome:'matched',reason,evidence:[matches.get(rule.id)]}};
 }
 
-async function modelJson(config,prompt,input,fetchImpl) {
+export async function modelJson(config,prompt,input,fetchImpl) {
   const settings=getModelSettings(config);
   if (!settings.ready || !config.model.enabled) fail('MODEL_NOT_CONFIGURED');
   try {

@@ -9,6 +9,7 @@ import { MonitorBrowser } from './monitor-browser.mjs';
 import { ingestSnapshot, dueConversations, applyModelResult, markHandoff } from './monitor-core.mjs';
 import { getModelSettings, proposeReply } from './monitor-model.mjs';
 import { applySkillConfig } from './skill-config.mjs';
+import {composeRecruiterReply} from './recruiter-reply.mjs';
 import {loadWorkflowPolicy,planWorkflow,recoverWorkflow,recordPlan,incomingBatch,questionnaireUrl,questionnaireExpiresAt} from './recruiting-workflow.mjs';
 import {analyzeWorkflow} from './workflow-model.mjs';
 import {executeServicePlan} from './service-sender.mjs';
@@ -318,6 +319,8 @@ export async function runMonitor({once = false, root = monitorRoot, config,
                 }
                 const {config:jobConfig,policy:jobPolicy}=contextForJob(config,policy,current.jobTitle);
                 analysis=await analyzer({config:jobConfig,conversation:current,policy:jobPolicy});
+                const planned=planWorkflow(current,analysis,jobPolicy,jobConfig,store.snapshot().sentIntents);
+                const plan=await composeRecruiterReply(planned,current,analysis,jobConfig);
                 snapshot=await browser.poll({force:true});await store.transaction(s=>ingestSnapshot(s,snapshot,config));
                 await processCommands(store,browser,root,runId,config);
                 current=store.snapshot().conversations[c.id];
@@ -326,7 +329,6 @@ export async function runMonitor({once = false, root = monitorRoot, config,
                   const latest=(await readJobProfiles()).jobs.find(job=>job.acceptedTitles.includes(current.jobTitle));
                   if(JSON.stringify(latest)!==JSON.stringify(jobPolicy.job))continue;
                 }
-                const plan=planWorkflow(current,analysis,jobPolicy,jobConfig,store.snapshot().sentIntents);
                 await store.transaction(s=>recordPlan(s,c.id,fingerprint,plan,analysis));
                 if(plan.type==='reject_attachment') {
                   await rejectResumeRequest({store,browser,conversation:current,config});

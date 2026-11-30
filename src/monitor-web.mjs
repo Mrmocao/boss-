@@ -18,6 +18,7 @@ import {describeNotification} from './notification-text.mjs';
 import {readWorkflowSettings,saveWorkflowSettings} from './workflow-settings.mjs';
 import {jobProfilesPath,readJobProfiles,saveJobProfiles} from './job-settings.mjs';
 import {listAccounts,addAccount,updateAccount,launchAccount,prepareNewAccount,refreshAndSaveAccount} from './account-manager.mjs';
+import {composeRecruiterReply} from './recruiter-reply.mjs';
 import {conversationAssessment} from './conversation-assessment.mjs';
 export function buildDashboardPayload(state,status,jobs=[]){
   const expiry=state?.runtime?.capabilities?.assessmentExpiresAt;
@@ -78,10 +79,10 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
           if(req.url==='/api/flow/draft')return json(200,{flow:await draftDynamicFlow(config,input.requirements)});
           if(typeof input.sample!=='string'||!input.sample.trim()||input.sample.length>3000)return json(400,{error:'FLOW_SAMPLE_REQUIRED'});
           const job={id:'preview',status:'dynamic',name:String(input.name||'新岗位').slice(0,80),requirements:String(input.requirements||'').slice(0,6000),flow:cleanFlow(input.flow)};
-          const conversation={messages:[{direction:'incoming',text:input.sample}],workflow:{stage:'screening'}};
+          const conversation={jobTitle:job.name,messages:[{direction:'incoming',text:input.sample}],workflow:{stage:'screening'}};
           const analysis=await analyzeDynamic({config,conversation,job});
           const policy={...await loadWorkflowPolicy(),job};
-          const plan=planWorkflow(conversation,analysis,policy,config);
+          const plan=await composeRecruiterReply(planWorkflow(conversation,analysis,policy,config),conversation,analysis,config);
           return json(200,{action:plan.type,reason:plan.reason||plan.screening?.reason,text:plan.text,evidence:plan.screening?.evidence});
         }catch(e){return json(e.code?.startsWith('MODEL_')?502:400,{error:e.code||'FLOW_REQUEST_FAILED'});}
       }

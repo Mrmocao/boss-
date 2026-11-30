@@ -1,5 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {portfolioTemplates} from './portfolio-workflow.mjs';
+import {originalReply,verifiedRecruiterReply} from './recruiter-reply.mjs';
 import {followupExpression} from './authorized-followup.mjs';
 import {ingestSnapshot,markHandoff} from './monitor-core.mjs';
 import {confirmWorkflowSend,questionnaireUrl} from './recruiting-workflow.mjs';
@@ -25,13 +26,14 @@ export async function verifyAssessmentDownload(config,{fetchImpl=fetch,clock=Dat
 /** Uses the daemon's sole store/browser owner; never opens another writer. */
 export async function executeServicePlan({store,browser,config,conversationId,fingerprint,plan,processControls=async()=>{},clock=Date.now,delay=ms=>new Promise(r=>setTimeout(r,ms)),fetchImpl=fetch}) {
   let attempted=false,prepared=false;
-  const baseId='auto-'+createHash('sha256').update(conversationId+'|'+fingerprint+'|'+plan.messageId+'|'+plan.text).digest('hex').slice(0,32);
+  const baseId='auto-'+createHash('sha256').update(conversationId+'|'+fingerprint+'|'+plan.messageId+'|'+originalReply(plan)).digest('hex').slice(0,32);
   let id=baseId;
   const allowed=new Set(['S1','S3','S4','S6','S7','DECLINE_TEST','IDENTITY','HUMAN']);
+  if(plan.messageId==='RECRUITING_ANSWER'&&verifiedRecruiterReply(plan))allowed.add('RECRUITING_ANSWER');
   if(plan.messageId==='PORTFOLIO_INVITE'){
     const title=store.snapshot().conversations[conversationId]?.jobTitle;
     const job=config.jobProfiles?.jobs.find(j=>j.id===plan.portfolioJobId&&j.acceptedTitles.includes(title));
-    if(job?.delivery==='automatic'&&job.status==='manual_portfolio'&&portfolioTemplates(job.prompt).S2===plan.text)allowed.add('PORTFOLIO_INVITE');
+    if(job?.delivery==='automatic'&&job.status==='manual_portfolio'&&portfolioTemplates(job.prompt).S2===originalReply(plan))allowed.add('PORTFOLIO_INVITE');
   }
   if(plan.messageId==='FLOW_REPLY'){
     const candidate=store.snapshot().conversations[conversationId];
@@ -39,7 +41,7 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     const rule=job?.flow.rules.find(r=>r.id===plan.flowRule.id);
     const delivered=candidate?.workflow?.flowProgress;
     const prior=delivered?.jobId===job?.id ? delivered?.delivered||[] : [];
-    if(rule?.action==='reply'&&rule.text===plan.text&&!prior.includes(rule.id)&&(!rule.after||prior.includes(rule.after)))allowed.add('FLOW_REPLY');
+    if(rule?.action==='reply'&&rule.text===originalReply(plan)&&!prior.includes(rule.id)&&(!rule.after||prior.includes(rule.after)))allowed.add('FLOW_REPLY');
   }
   if(config.mode!=='automatic'||config.allowSend!==true||!allowed.has(plan.messageId)||typeof plan.text!=='string'||!plan.text.trim()||plan.text.length>1500)fail('AUTO_SEND_NOT_ALLOWED');
   if(plan.messageId==='S3'){
@@ -75,7 +77,7 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     await store.transaction(s=>ingestSnapshot(s,snapshot,config,clock()));
     await processControls();c=check();
     if(snapshot.activity.typing||snapshot.activity.handoffRequired)fail('HUMAN_ACTIVE');
-    await store.transaction(s=>{s.sentIntents[id]={id,retryOf:previous?baseId:null,conversationId,text:plan.text,messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};});prepared=true;
+    await store.transaction(s=>{s.sentIntents[id]={id,retryOf:previous?baseId:null,conversationId,text:plan.text,replySource:plan.replySource||'configured',messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};});prepared=true;
     const act=async(action,messages=snapshot.detail.messages)=>{
       const result=await browser.session.send('Runtime.evaluate',{expression:followupExpression({action,text:plan.text,expected:c,messages,account:config.expectedAccountDisplayName,owner:browser.owner}),returnByValue:true,timeout:4000});
       if(result.exceptionDetails||!result.result?.value||result.result.value.blocked)fail(result.result?.value?.blocked||'EDITOR_ACTION_FAILED');

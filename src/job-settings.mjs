@@ -37,6 +37,9 @@ export async function readJobProfiles(path=jobProfilesPath){
     initial??=initialJobs().catch(error=>{initial=null;throw error;});
     jobs=await initial;
   }
+  // Upgrade the original imported wording while preserving locally edited messages.
+  jobs=jobs.map(job=>job.id==='game-concept-art-intern'&&job.prompt?.includes('感谢您的关注～这个岗位目前只面向未毕业的在校实习生，和您的背景不太匹配，暂时无法继续推进。后续有合适的岗位会再联系您，祝求职顺利！')
+    ? {...job,prompt:job.prompt.replace('感谢您的关注～这个岗位目前只面向未毕业的在校实习生，和您的背景不太匹配，暂时无法继续推进。后续有合适的岗位会再联系您，祝求职顺利！','感谢你关注这个岗位！{筛选说明}这次实习暂时没办法继续推进，祝你求职顺利。')} : job);
   return {revision:hash(jobs),jobs};
 }
 

@@ -115,7 +115,10 @@ export function screenPortfolio(job, facts, asked) {
   if (!major || !level || (!wrongLevel && !wrongYear && !wrongEnrollment && !excludedGrade && (!year || !enrollment))) {
     return {step:asked?'wait':'S5',note:'学历、在读状态、毕业年份或专业资料尚未齐全'};
   }
-  if (wrongLevel || wrongYear || wrongEnrollment || excludedGrade) return {step:'S3',note:'学历、届别或在读阶段不符合岗位要求'};
+  if (wrongYear) return {step:'S3',note:`这次实习面向 ${job.cohort} 届同学，你的毕业年份是 ${year.value} 年，届别和本次招聘要求不匹配。`};
+  if (wrongEnrollment) return {step:'S3',note:'这次实习要求入职时仍在读。'};
+  if (wrongLevel) return {step:'S3',note:`岗位接受的学历为${job.education.join('、')}，与你目前的学历不匹配。`};
+  if (excludedGrade) return {step:'S3',note:`你目前就读的${grade.value}年级不在这次实习的招募范围内。`};
   if (job.majors.includes(major.value)) return {step:'S2',note:'学历、届别和专业符合岗位要求'};
   if (majorType && majorType.quote.includes(major.value)) return {step:'S4',note:'专业明确不对口'};
   return {step:'S7',note:'专业在白名单以外，方向或边界需人工确认'};
