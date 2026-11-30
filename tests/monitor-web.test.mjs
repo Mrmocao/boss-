@@ -11,3 +11,21 @@ test('dashboard excludes non-admitted baseline rows', () => {
   const payload=buildDashboardPayload({conversations:{old:{id:'old',admitted:false,name:'历史候选人'}},notifications:[],sentIntents:{}},{running:false});
   assert.equal(payload.conversations.length,0);
 });
+
+test('portfolio detail compares verified facts with the selected job and shows the current handoff', () => {
+  const job={acceptedTitles:['角色原画'],status:'manual_portfolio',education:['本科'],cohort:'2027',blockedGrades:[],majors:['动画']};
+  const fact=value=>({value,source:'candidate_message',quote:value});
+  const c={id:'art',jobTitle:'角色原画',human_handoff:true,handoff:{reason:'explicit_manual_takeover',reviewReason:'等待核验'},
+    analysis:{portfolioFacts:{level:fact('本科'),major:fact('动画'),year:fact('2027'),enrollment:fact('在读')}}};
+  const detail=()=>buildDashboardPayload({conversations:{art:c}},{},[job]).conversations[0];
+  assert.match(detail().assessmentDetail.conclusion,/基本达标/);
+  assert.equal(detail().assessmentDetail.reason,'人工已接管该会话');
+  assert.equal(detail().assessmentDetail.review,'等待核验');
+  assert.match(detail().assessmentDetail.rows.find(r=>r.label==='专业').evidence,/候选人来信.*动画/);
+  delete c.analysis.portfolioFacts.year;
+  c.human_handoff=false;
+  assert.equal(detail().assessmentDetail.rows.find(r=>r.label==='毕业届别').value,'待核实');
+  assert.match(detail().assessmentDetail.conclusion,/待补充/);
+  assert.equal(detail().assessmentDetail.reason,null);
+  assert.doesNotMatch(detail().summaryPreview,/待处理/);
+});

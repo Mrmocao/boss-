@@ -1,3 +1,4 @@
+import {handoffReasonText} from './notification-text.mjs';
 import {createHash} from 'node:crypto';
 export const conversationRef=(accountId,id)=>createHash('sha256').update(['boss',accountId,id].join('|')).digest('hex').slice(0,32);
 const day=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -22,7 +23,7 @@ export function buildOperations(state,{platformId='boss',platformName='BOSS直�
   if(c.human_handoff||c.status==='blocked_config')counts.humanReview++;
   if(stage==='awaiting_review')counts.awaitingReview++;
   if(['waiting_email','submission_incomplete'].includes(stage))counts.waitingEmail++;
-  const summary=[c.handoffReason?`待处理：${c.handoffReason}`:null,c.analysis?.intent?.value==='yes'?'已表达策划意向':null,
+  const summary=[c.human_handoff?`待处理：${handoffReasonText(c.handoff?.reason||c.handoffReason)}`:null,c.analysis?.intent?.value==='yes'?'已表达岗位意向':null,
     c.detail?.candidate?.educationText?.[0],c.lastOutbound?.receipt?.status?`最近发送${c.lastOutbound.receipt.status}`:null].filter(Boolean).join('；');
   return {id:c.id,key:[platformId,accountId,c.id].map(encodeURIComponent).join('/'),platformId,platformName,accountId,
     accountName:state.account?.displayName||accountId,admittedAt:valid(start)?start:null,lastActivityAt:c.lastLiveChangeAt?new Date(c.lastLiveChangeAt).toISOString():c.lastInboundObservedAt?new Date(c.lastInboundObservedAt).toISOString():c.lastOutbound?.receipt?.observedAt||null,

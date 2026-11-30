@@ -18,7 +18,8 @@ import {describeNotification} from './notification-text.mjs';
 import {readWorkflowSettings,saveWorkflowSettings} from './workflow-settings.mjs';
 import {jobProfilesPath,readJobProfiles,saveJobProfiles} from './job-settings.mjs';
 import {listAccounts,addAccount,updateAccount,launchAccount,prepareNewAccount,refreshAndSaveAccount} from './account-manager.mjs';
-export function buildDashboardPayload(state,status){
+import {conversationAssessment} from './conversation-assessment.mjs';
+export function buildDashboardPayload(state,status,jobs=[]){
   const expiry=state?.runtime?.capabilities?.assessmentExpiresAt;
   const expired=!!expiry&&Date.parse(expiry)<=Date.now()+60000;
   const recentConfig={recentWindowHours:state?.runtime?.recentWindowHours};
@@ -26,6 +27,7 @@ export function buildDashboardPayload(state,status){
   const operations=buildOperations(state,{accountId});
   const statsById=new Map(operations.conversations.map(c=>[c.id,c]));
   const conversations=Object.values(state?.conversations||{}).filter(c=>c.admitted!==false).map(c=>({
+    assessmentDetail:conversationAssessment(c,jobs.find(job=>job.acceptedTitles.includes(c.jobTitle))),
     ...statsById.get(c.id),recent:isRecentRow(c.row,recentConfig,Date.now(),c),
     id:c.id,conversationRef:conversationRef(accountId,c.id),name:c.name,jobTitle:c.jobTitle,status:c.status,humanHandoff:!!c.human_handoff,
     handoff:{...c.handoff,reason:c.handoff?.reason||c.handoffReason,autoReviewAt:c.human_handoff&&state.runtime?.handoffAutoResumeEnabled?handoffReviewAt(c,state.runtime):null},fingerprint:c.fingerprint,quietUntil:c.pendingAt?c.pendingAt+30000:null,
@@ -152,7 +154,8 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
       if(req.method==='GET'&&new URL(req.url,origin).pathname==='/api/state'){
         const query=new URL(req.url,origin).searchParams,selectedRoot=monitorRoots[query.get('accountId')]||root;
         let state={};try{state=JSON.parse(await readFile(resolve(selectedRoot,'state.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
-        return json(200,buildDashboardPayload(state,await readStatus(selectedRoot)));
+        const [status,profiles]=await Promise.all([readStatus(selectedRoot),readJobProfiles(jobProfilesFile).catch(()=>({jobs:[]}))]);
+        return json(200,buildDashboardPayload(state,status,profiles.jobs));
       }
       if(req.url==='/api/settings'&&['GET','POST'].includes(req.method)){
         if(req.headers['x-csrf-token']!==token)return json(403,{error:'INVALID_REQUEST_ORIGIN'});

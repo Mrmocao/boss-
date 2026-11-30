@@ -42,8 +42,35 @@ function renderList(){if(!data)return;const list=filtered();page=Math.min(page,M
  $('total-label').textContent='已纳入 '+data.metrics.total+' 个会话';$('page-count').textContent=`筛选 ${list.length} 条 · 第 ${page+1} / ${Math.max(1,Math.ceil(list.length/PAGE_SIZE))} 页`;$('previous').disabled=page===0;$('next').disabled=(page+1)*PAGE_SIZE>=list.length;renderDetail(list.find(c=>c.key===lastSelection));
 }
 let detailKey=null,detailVersion=null;
-function renderDetail(c){const e=$('detail');const version=c?JSON.stringify([c.key,c.messages,c.summaryPreview,c.lastOutbound,c.draft,c.submission,c.humanHandoff]):null;if(c&&version===detailVersion)return;const prior=e.querySelector('.history'),scroll=prior?.scrollTop||0,same=c?.key===detailKey;detailKey=c?.key||null;detailVersion=version;e.replaceChildren();if(!c){e.append(text('p','选择一条会话，查看沟通摘要和最近消息。','empty'));return;}
- e.append(text('h3',c.name+' · '+c.jobTitle),text('p',c.platformName+' / '+c.accountName,'sub'),text('div',c.summaryPreview,'summary-box'),text('p','摘要来自已观察资料与流程记录，不代表完整简历或完整历史。','sub'));
+function renderDetail(c){const e=$('detail');const version=c?JSON.stringify([c.key,c.messages,c.summaryPreview,c.lastOutbound,c.draft,c.submission,c.humanHandoff,c.assessmentDetail]):null;if(c&&version===detailVersion)return;const prior=e.querySelector('.history'),scroll=prior?.scrollTop||0,same=c?.key===detailKey;detailKey=c?.key||null;detailVersion=version;e.replaceChildren();if(!c){e.append(text('p','选择一条会话，查看沟通摘要和最近消息。','empty'));return;}
+ e.append(text('h3',c.name+' · '+c.jobTitle),text('p',c.platformName+' / '+c.accountName,'sub'));
+ const assessment=c.assessmentDetail;
+ if(assessment){
+   if(assessment.reason){
+     const note=text('section','','assessment-reason');
+     note.append(text('strong','人工介入原因'),text('p',assessment.reason));
+     if(assessment.review)note.append(text('p','最近回检 · '+assessment.review,'sub'));
+     e.append(note);
+   }
+   const section=text('section','','assessment-details');
+   section.append(text('h4','基本达标信息 · '+assessment.conclusion));
+   const list=text('dl');
+   for(const row of assessment.rows){
+     const value=text('dd',row.value);
+     if(row.requirement)value.append(text('small','岗位要求 · '+row.requirement));
+     list.append(text('dt',row.label),value);
+   }
+   section.append(list);
+   const quotes=[...new Set(assessment.rows.map(row=>row.evidence).filter(Boolean))];
+   if(quotes.length){
+     const evidence=text('details');evidence.append(text('summary','查看判定依据'));
+     for(const quote of quotes)evidence.append(text('p',quote,'sub'));
+     section.append(evidence);
+   }
+   if(!assessment.rows.length)section.append(text('p','暂无已记录的筛选资料','sub'));
+   e.append(section);
+ }
+ e.append(text('div',c.summaryPreview,'summary-box'));
  const history=text('div','','history');for(const m of c.messages||[]){const bubble=text('div','','bubble '+m.direction);bubble.append(text('small',(m.direction==='incoming'?'候选人':m.direction==='outgoing'?'招聘方':'平台提示')+(m.observedTime?' · '+m.observedTime:'')),text('span',m.text||'非文本内容'));history.append(bubble);}if(!c.messages?.length)history.append(text('p','暂未读取对话详情','empty'));e.append(history);history.scrollTop=same?scroll:history.scrollHeight;
  if(c.lastOutbound)e.append(text('p','最近发送：'+(c.lastOutbound.receipt?.status||'未确认')+' · '+fmt(c.lastOutbound.receipt?.observedAt),'sub'));if(c.draft)e.append(text('h3','本地草稿'),text('p',c.draft,'text'));
  if(c.submission)e.append(text('p','收件：'+c.submission.attachments.map(f=>f.name).join('、'),'text'));
