@@ -374,5 +374,5 @@ $('ai-mode').onchange=()=>{if(!aiGuide)return;const remote=$('ai-mode').value===
 $('ai-base-url').oninput=updateAiPrompt;$('ai-credential-path').oninput=updateAiPrompt;
 $('select-ai-prompt').onclick=()=>{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='已全选，请按 Ctrl+C（Mac 使用 Cmd+C）复制。';};
 $('copy-ai-prompt').onclick=async()=>{try{await navigator.clipboard.writeText($('ai-prompt').value);$('ai-copy-result').textContent='已复制，粘贴给 AI 工具即可。';}catch{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='浏览器未允许自动复制，已全选，请按 Ctrl+C（Mac 使用 Cmd+C）。';}};
-const initialPage=location.hash.slice(1);if(['overview','handoff','settings','ai-access'].includes(initialPage))showPage(initialPage);
-window.addEventListener('hashchange',()=>{const name=location.hash.slice(1);if(['overview','handoff','settings','ai-access'].includes(name))showPage(name);});
+const initialPage=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(initialPage))showPage(initialPage);
+window.addEventListener('hashchange',()=>{const name=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(name))showPage(name);});
