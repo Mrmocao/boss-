@@ -27,14 +27,17 @@ export async function analyzeWorkflow({config,conversation,policy,fetchImpl=fetc
   if(policy.job?.status==='manual_portfolio'&&policy.job.delivery==='automatic'){
     const context=buildModelContext(conversation);
     const sources=portfolioSources(conversation.detail?.candidate,context);
-    let facts;
+    let facts,analysisSource,analysisError;
     try {
-      facts=greetingFacts(sources,conversation.jobTitle)??await analyzePortfolio(config,policy.job,sources,fetchImpl);
+      facts=greetingFacts(sources,conversation.jobTitle);
+      analysisSource=facts?'local_greeting':'model';
+      facts??=await analyzePortfolio(config,policy.job,sources,fetchImpl);
     } catch (error) {
       if (!String(error.code || '').startsWith('MODEL_')) throw error;
       facts=fallbackPortfolioFacts(policy.job,sources);
+      analysisSource='local_fallback';analysisError=error.code;
     }
-    return {portfolioFacts:facts,concern:{kind:'none'},analysisSource:'model_or_local_fallback'};
+    return {portfolioFacts:facts,concern:{kind:'none'},analysisSource,...(analysisError?{analysisError}:{})};
   }
   if(policy.job?.status==='dynamic' && !['waiting_consent','test_pending'].includes(conversation.workflow?.stage)){
     return analyzeDynamic({config,conversation,job:policy.job,fetchImpl});

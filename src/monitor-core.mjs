@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {activityWindow,isRecentRow,shouldInspectConversation} from './recent-conversations.mjs';
+import {rebuildConversation,recoveryProtected} from './conversation-recovery.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = (code, message) => { throw Object.assign(new Error(message), {code}); };
@@ -54,10 +55,8 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     if(state.archivedConversations?.[row.domRowId])continue;
     const prior=state.conversations[row.domRowId];
     if (prior && identity(prior).some((v,i)=>v!==identity(row)[i])) {
-      // BOSS virtualized rows expose DOM ids that are not stable platform ids. A recycled
-      // id must never overwrite the old record, but one such row must not stop every other
-      // candidate from being observed. Test fixtures without this explicit confidence keep
-      // the strict failure used to protect verified identities.
+      // A changed display name is not proof of a new person. Unverified DOM
+      // identities need fresh BOSS detail; verified identities remain strict.
       if (row.identityConfidence === 'dom_row_id_unverified') {
         identityConflicts.push({id:row.domRowId,previous:{name:prior.name,jobTitle:prior.jobTitle},current:{name:row.name,jobTitle:row.jobTitle}});
         continue;
@@ -75,6 +74,21 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     if (!Array.isArray(detail.messages)) fail('SNAPSHOT_INVALID','Detail messages must be an array.');
   }
   state.account={...state.account,...snapshot.account}; state.runtime ??= {};
+  if (config.reconcileFromBoss) {
+    for(const conflict of identityConflicts){
+      const c=state.conversations[conflict.id];
+      c.recoveryPending={reason:'identity_changed',observed:conflict.current,requestedAt:c.recoveryPending?.requestedAt||timestamp(now)};
+      c.needsDetail=true;
+    }
+    if(detail){
+      const row=snapshot.rows.find(r=>r.domRowId===detail.selected.domRowId),c=state.conversations[detail.selected.domRowId];
+      if(row&&c?.recoveryPending&&!recoveryProtected(c)&&!snapshot.activity?.typing&&!snapshot.activity?.hasDraft&&now-Number(snapshot.activity?.lastHumanAt||0)>=15000){
+        rebuildConversation(state,row,detail,now);
+        if(!usableRows.some(r=>r.domRowId===row.domRowId))usableRows.push(row);
+        const index=identityConflicts.findIndex(item=>item.id===row.domRowId);if(index>=0)identityConflicts.splice(index,1);
+      }
+    }
+  }
   if (identityConflicts.length) {
     state.runtime.identityConflicts=identityConflicts;
     notifyOnce(state,'identity_conflict:'+identityConflicts.map(item=>item.id).join(','),{
@@ -96,7 +110,7 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     const unreadIncreased=existing && Number(row.unreadCount || 0)>Number(record.row?.unreadCount || 0);
     if (!record) record=state.conversations[row.domRowId]={id:row.domRowId,...Object.fromEntries(['domRowId','name','jobTitle'].map(k=>[k,row[k]])),admitted:false,firstObservedAt:timestamp(now)};
     initialize(record);
-    const newEvent=!baseline && (!existing || changed || unreadIncreased);
+    const newEvent=(!baseline||config.reconcileFromBoss&&state.runtime.rebuildFromBoss) && (!existing || changed || unreadIncreased);
     if(existing&&(changed||unreadIncreased))record.lastLiveChangeAt=now;
     const recent=isRecentRow(row,config,now,record);
     let includeUnread=false;
@@ -108,6 +122,7 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
       record.admitted=true; admitted++; admittedIds.push(record.id);
       record.admittedAt=timestamp(now);
       record.needsDetail=true;record.pendingAt=now;
+      if(config.reconcileFromBoss)record.historyRebuildPending=true;
     }
     if (recent&&record.admitted && eligible(record,config) && newEvent && !record.human_handoff && record.status!=='stopped') {
       record.needsDetail=true; record.pendingAt=now; changedIds.push(record.id);
@@ -115,6 +130,7 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     record.row=structuredClone(row); record.rowFingerprint=current; record.lastObservedAt=timestamp(now);
   }
   state.runtime.listBaselineEstablished=true;
+  if(config.reconcileFromBoss)delete state.runtime.rebuildFromBoss;
   state.runtime.lastObservedAt=timestamp(now); state.runtime.coverage=structuredClone(snapshot.coverage || {});
   if (identityConflicts.length) state.runtime.coverage={...state.runtime.coverage,identityConflicts:identityConflicts.length};
   const lastHumanAt=Number(snapshot.activity?.lastHumanAt || 0);
@@ -124,7 +140,10 @@ export function ingestSnapshot(state,snapshot,config,now=Date.now()) {
     || (snapshot.activity?.humanConversationIds||[]).length>0
     || ((snapshot.activity?.manualConversationIds||[]).length>0 && lastHumanAt>0 && now-lastHumanAt<15_000);
   if (snapshot.activity?.observerReset) {
-    state.controls.paused=true;
+    if(config.reconcileFromBoss){
+      state.runtime.resyncRequestedAt=timestamp(now);
+      for(const c of Object.values(state.conversations))if(!recoveryProtected(c)&&!c.human_handoff){c.needsDetail=true;c.recoveryPending={reason:'page_reloaded',requestedAt:timestamp(now)};}
+    }else state.controls.paused=true;
     notifyOnce(state,'observer_reset',{type:'human_handoff',reason:'observer_reset',observedAt:timestamp(now)});
   }
   const humanIds=new Set([...(snapshot.activity?.humanConversationIds || []),...(snapshot.activity?.manualConversationIds || [])]);
@@ -189,7 +208,7 @@ function ingestDetail(state,record,detail,now) {
 export function dueConversations(state,config,now=Date.now()) {
   if (state.controls?.paused || state.controls?.stopRequested || state.runtime?.humanActive) return [];
   return Object.values(state.conversations).filter(r=>r.admitted && eligible(r,config) && !r.human_handoff && r.status!=='stopped'
-    && !(r.temporaryHumanPauseUntil>now)
+    && !r.recoveryPending && !(r.temporaryHumanPauseUntil>now)
     && shouldInspectConversation(r,config,now)
     && !r.needsDetail && r.detail && r.pendingAt!==null && r.pendingAt!==undefined && now-r.pendingAt>=Math.max(config.mode==='automatic'?30000:0,config.debounceMs || 0)
     && r.fingerprint && r.fingerprint!==r.processedFingerprint).sort((a,b)=>a.pendingAt-b.pendingAt);

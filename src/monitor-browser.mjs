@@ -276,12 +276,12 @@ export class MonitorBrowser {
   }
 
   // Bounded reconciliation only. Virtual-list history and hidden conversations remain unverified.
-  async scanStep() {
+  async scanStep({full=false}={}) {
     if(!this.automatic)return this.poll({force:true});
     const probe=await this.evaluate();
     if(probe.activity.typing||Date.now()-(probe.activity.lastHumanAt||0)<15000)return this.poll({force:true});
     const guarded={...this.adapter,settle:async()=>{await this.adapter.settle();const p=await this.evaluate();if(p.activity.typing||Date.now()-(p.activity.lastHumanAt||0)<15000)fail('HUMAN_ACTIVE','Human activity during scan');}};
-    const scan=await scanRecruiterList(guarded,{maxSteps:this.recentWindowHours?20:80,maxRows:2000,stopAfterPage:this.recentWindowHours?(page=>page.rows.length>0&&page.rows.every(r=>!isRecentRow(r,{recentWindowHours:this.recentWindowHours}))):undefined});
+    const scan=await scanRecruiterList(guarded,{maxSteps:full?80:this.recentWindowHours?20:80,maxRows:2000,stopAfterPage:!full&&this.recentWindowHours?(page=>page.rows.length>0&&page.rows.every(r=>!isRecentRow(r,{recentWindowHours:this.recentWindowHours}))):undefined});
     const snapshot=await this.poll({force:true});
     const rows=new Map(scan.rows.map(r=>[r.domRowId,r]));for(const row of snapshot.rows)rows.set(row.domRowId,row);
     return {...snapshot,rows:[...rows.values()],coverage:{...snapshot.coverage,scanStopReason:scan.scope.stopReason,scannedRows:scan.rows.length,fullScan:scan.scope.stopReason==='explicit_end'}};

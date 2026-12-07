@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {portfolioTemplates,screenPortfolio,validateFacts,portfolioSources,greetingFacts,fallbackPortfolioFacts} from '../src/portfolio-workflow.mjs';
 import {listPortfolioCases,updatePortfolioCase} from '../src/portfolio-cases.mjs';
+import {analyzeWorkflow} from '../src/workflow-model.mjs';
 
 const job=JSON.parse(await readFile(new URL('../config/concept-art-intern.json',import.meta.url)));
 const val=value=>({value,quote:value,source:'chat'});
@@ -128,6 +129,55 @@ test('graduation badges are retained for local fallback decisions when the model
  assert.equal(facts.year.value,'2023');
  assert.equal(facts.enrollment.value,'已毕业');
  assert.equal(screenPortfolio(job,facts,false).step,'S3');
+});
+
+test('future cohort badges do not mean already graduated, including during model outages',async()=>{
+ const automatic={...job,delivery:'automatic'};
+ for(const badge of ['27年应届生','2027届','27年毕业']){
+  const candidate={summaryText:badge,profileText:'2023-2027',educationText:['美术学院 · 动画 · 本科']};
+  const conversation={id:'future',jobTitle:'原画',detail:{candidate},messages:[{direction:'incoming',text:'请看看我的资料，想找实习'}]};
+  const analysis=await analyzeWorkflow({config:{model:{enabled:false}},conversation,policy:{job:automatic}});
+  assert.equal(analysis.analysisSource,'local_fallback');
+  assert.equal(analysis.portfolioFacts.year.value,'2027');
+  assert.equal(analysis.portfolioFacts.enrollment.value,'在读');
+  assert.equal(planWorkflow(conversation,analysis,{job:automatic},{}).messageId,'PORTFOLIO_INVITE');
+ }
+});
+
+test('the target cohort remains enrolled through its graduation year when the education period is current',()=>{
+ const sources={profile:'美术学院 · 动画 · 本科\n27年应届生\n2023-2027',chat:''};
+ const beforeGraduation=fallbackPortfolioFacts(job,sources,new Date('2026-12-01T00:00:00Z'));
+ const graduationYear=fallbackPortfolioFacts(job,sources,new Date('2027-06-01T00:00:00Z'));
+ assert.equal(beforeGraduation.enrollment.value,'在读');
+ assert.equal(graduationYear.enrollment.value,'在读');
+});
+
+test('fallback keeps uncertain cohorts, multiple records and chat corrections out of automatic rejection',()=>{
+ const profile='美术学院 · 动画 · 本科\n27年应届生';
+ assert.equal(fallbackPortfolioFacts(job,{profile,chat:''}).enrollment,null);
+ for(const extra of ['\n2023-2026','\n2023-2027\n另一学院 · 软件工程 · 本科\n2020-2024']){
+  const facts=fallbackPortfolioFacts(job,{profile:profile+extra,chat:''});
+  assert.equal(screenPortfolio(job,facts,false).step,'S7');
+ }
+ const corrected=fallbackPortfolioFacts(job,{profile:'美术学院 · 动画 · 本科\n26年应届生\n2022-2026',chat:'资料没更新，我是27届，大四在读'});
+ assert.equal(screenPortfolio(job,corrected,false).step,'S7');
+ const current=fallbackPortfolioFacts(job,{profile:'美术学院 · 动画 · 本科\n26年应届生\n2022-2026',chat:''},new Date('2026-12-01'));
+ assert.equal(current.enrollment,null);
+});
+
+test('a quoted cohort cannot substantiate a model claim of graduation',()=>{
+ const raw=Object.fromEntries(['level','grade','year','major','enrollment','majorType','concern','experience','intent','attachment','soft'].map(k=>[k,null]));
+ raw.enrollment={value:'已毕业',quote:'27年应届生',source:'profile'};
+ assert.throws(()=>validateFacts(raw,{profile:'27年应届生\n2023-2027'}),{code:'MODEL_OUTPUT_INVALID'});
+ assert.equal(screenPortfolio(job,{...qualified,enrollment:raw.enrollment},false).step,'S7');
+ assert.equal(screenPortfolio(job,{...qualified,enrollment:{value:'已毕业',quote:'还没有毕业',source:'chat'}},false).step,'S7');
+});
+
+test('art and design boundary majors cannot be rejected by a model non-target label',()=>{
+ for(const major of ['工业设计','绘画（水彩）','前期美术设计','动漫设计','平面设计','虚拟现实应用技术']){
+  const facts={...qualified,major:val(major),majorType:{value:'非对口',quote:'专业'+major,source:'profile'}};
+  assert.equal(screenPortfolio(job,facts,false).step,'S7');
+ }
 });
 
 test('missing portfolio facts create one clarification instead of an exception handoff',()=>{

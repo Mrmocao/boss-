@@ -23,6 +23,7 @@
     "monitor:status": "node src/monitor-daemon.mjs status",
     "monitor:web": "node src/monitor-web.mjs",
     "service:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-service.ps1",
+    "workbench:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-workbench.ps1",
     "service:run": "node src/recruiting-service.mjs run",
     "service:status": "node src/recruiting-service.mjs status",
     "service:stop": "node src/recruiting-service.mjs stop",

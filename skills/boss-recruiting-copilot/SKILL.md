@@ -5,6 +5,12 @@ description: 运行 BOSS 招聘持续服务，按岗位规则合并消息并自�
 
 # BOSS 招聘持续服务
 
+## 2026-11-30 稳定运行与恢复
+
+用户要求以 BOSS 最新信息为源恢复会话。显示名变化或本地缓存冲突先重新读取列表和对应聊天，验证当前列表与详情一致后重建资料、筛选状态和已发话术进度，不让单条冲突阻塞全局。自动恢复不得丢弃人工草稿、手动接管或把未知发送结果当未发送；应先核验 BOSS 历史送达状态。
+
+独立恢复中心 `http://127.0.0.1:19339/` 面向普通招聘人员，主服务退出时仍可查看状态、请求重新连接、复制脱敏诊断。`scripts/install-recovery.ps1` 安装当前用户登录启动、每分钟守护检查与桌面入口。守护检查心跳并自动恢复退出/长时间无响应的进程；业务监控负责重新同步 BOSS。管理员说明与人员操作见 `docs/recovery-guide.md`。以上说明替代下文旧版“没有安装开机自动启动”的描述；这里是当前用户登录启动，并非无人登录的系统服务。
+
 项目根目录为 `C:/project/招聘辅助助手/boss-`，上级目录还保留旧版项目，不能混用。代码来源为 `https://github.com/Mrmocao/boss-.git`。
 
 本机统一入口：`C:/project/招聘辅助助手/boss-local.ps1`。服务命令为 `service:start`、`service:status`、`service:stop`；工作台为 `http://127.0.0.1:19336/`。开始跟进前查 `browsers`、`monitor:status`；已有服务不要重复启动。操作说明见项目 `docs/continuous-monitor-guide.md`，本机安装见 [references/local-installation.md](references/local-installation.md)。

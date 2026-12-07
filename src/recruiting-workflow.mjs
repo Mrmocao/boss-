@@ -76,6 +76,7 @@ export function screenCandidate(a,policy) {
 
 export function recoverWorkflow(c,intents={}) {
   c.workflow ??= {stage:'screening'};
+  if(c.historyAuthoritative)return c.workflow;
   const confirmed=Object.values(intents).filter(i=>i.conversationId===c.id&&i.status==='sent_confirmed');
   if(c.workflow.stage==='screening') {
     if(confirmed.some(i=>i.messageId==='S3'||i.messageId==='PORTFOLIO_INVITE'))c.workflow.stage='waiting_email';

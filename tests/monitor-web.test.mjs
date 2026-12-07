@@ -40,3 +40,18 @@ test('message tags require a confirmed, unambiguous receipt in the same conversa
   const thread=buildDashboardPayload(state,{}).conversations[0];
   assert.deepEqual(thread.messages.map(m=>m.replySource),['ai','human',undefined,undefined,undefined,undefined]);
 });
+
+test('all confirmed automatic replies show as AI and expose the conversation marker',()=>{
+  const state={conversations:{c:{id:'c',admitted:true,name:'候选人',jobTitle:'数值策划',messages:[
+    {direction:'incoming',text:'您好'},
+    {direction:'outgoing',text:'自动配置话术'},
+    {direction:'outgoing',text:'人工回复'},
+  ]}},sentIntents:[
+    {conversationId:'c',text:'自动配置话术',messageId:'S1',status:'sent_confirmed',replySource:'configured'},
+    {conversationId:'c',text:'人工回复',messageId:'HUMAN',status:'sent_confirmed',replySource:'configured'},
+  ]};
+  const thread=buildDashboardPayload(state,{}).conversations[0];
+  assert.equal(thread.aiReply,true);
+  assert.equal(thread.humanReply,true);
+  assert.deepEqual(thread.messages.map(m=>m.replySource),[undefined,'ai','human']);
+});

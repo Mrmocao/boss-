@@ -1,29 +1,207 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="__CSRF_TOKEN__">
-<title>作品投递工作台</title><script defer src="/portfolio.js"></script>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf" content="__CSRF_TOKEN__">
+<meta name="color-scheme" content="light">
+<title>作品投递工作台</title>
+<link rel="stylesheet" href="/theme.css">
+<script defer src="/portfolio.js"></script>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#26364a;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}header{background:#fff;border-bottom:1px solid #dce3eb;padding:14px max(18px,calc((100vw - 1200px)/2));display:flex;align-items:center;gap:20px}a{color:#096bb7}main{max-width:1240px;margin:auto;padding:20px}h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 12px}h3{font-size:14px;margin:12px 0 6px}.layout{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:16px;align-items:start}.card{background:white;padding:18px;border:1px solid #dce3eb;border-radius:6px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;margin:7px 0}input,select,textarea{display:block;width:100%;border:1px solid #bdcbd9;border-radius:4px;padding:8px;font:inherit;color:inherit}textarea{min-height:88px;resize:vertical}select{background:white}button{font:inherit;padding:6px 12px;border:1px solid #bfccda;background:#fff;color:#284358;border-radius:4px;cursor:pointer}.primary{background:#067de2;color:#fff;border-color:#067de2}button:disabled{opacity:.55;cursor:wait}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.detail{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;border-radius:4px;padding:10px}.sub,small{font-size:12px;color:#536579}.check input{display:inline;width:auto}.check{display:inline-block;margin-right:10px}#status{min-height:22px;color:#146390}details{margin:12px 0}summary{cursor:pointer}fieldset{border:0;padding:0;margin:0;min-width:0}[hidden]{display:none!important}@media(max-width:760px){.layout,.fields{grid-template-columns:1fr}main{padding:12px}}
-</style></head><body><header><a href="/">招聘后台</a><h1>作品投递工作台</h1><a id="delivery-settings">修改发送方式</a></header>
-<main><h2 id="job"></h2><div id="status" role="status" aria-live="polite">正在读取岗位…</div>
-<fieldset id="controls" disabled><div class="layout"><aside class="card">
-<h2>候选人</h2><label>登记记录<select id="cases"></select></label><button id="reload">刷新记录</button>
-<details id="new"><summary>登记新候选人</summary><form id="create">
-<label>招聘账号<input id="account" required maxlength="100" placeholder="例如 company-3"></label>
-<label>候选人姓名<input id="name" required maxlength="100"></label>
-<label>会话标识<input id="reference" required maxlength="120" placeholder="同一账号内唯一的会话编号或备注"></label>
-<button class="primary">建立记录</button></form></details></aside>
-<section class="card" id="empty">从左侧登记候选人，录入聊天或在线资料后即可初筛。</section>
-<section class="card" id="detail" hidden><h2 id="title"></h2><p id="note" class="detail"></p>
-<div id="source-fields"><h3>候选人资料</h3><label>聊天文字或截图转写<textarea id="chat" maxlength="6000"></textarea></label>
-<div class="fields"><label>BOSS 在线资料<textarea id="profile" maxlength="6000"></textarea></label>
-<label>简历文字<textarea id="resume" maxlength="6000"></textarea></label></div>
-<button class="primary" id="analyze">保存资料并判定</button></div>
-<details><summary>查看判定依据与资料</summary><p id="evidence" class="detail"></p></details>
-<div id="draft" hidden><h3 id="step"></h3><p id="message" class="detail"></p>
-<div class="actions"><button id="copy">复制话术</button><button id="sent">登记已在 BOSS 发送</button></div></div>
-<div class="actions"><button id="attachment">收到附件请求</button><button id="handoff">转人工</button><button id="return">恢复原阶段</button></div>
-<div id="resolve" hidden><label>人工复核结论<select id="decision"><option value="S2">符合条件，引导邮箱投递</option><option value="S3">学历或届别不符</option><option value="S4">明确专业不符</option></select></label><button id="resolve-action">登记复核并生成话术</button></div>
-<div id="receipt" hidden><h3>人工核对投递邮箱</h3><label class="check"><input type="checkbox" id="has-resume">已收到简历</label>
-<label class="check"><input type="checkbox" id="has-portfolio">已收到作品集</label><button id="received">登记收齐，进入待批改</button></div>
-<div class="actions"><button id="review">登记人工批改完成</button><button id="close">关闭记录</button></div>
-<details><summary>处理记录</summary><ol id="history"></ol></details></section></div></fieldset></main></body></html>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.65 var(--font-body); }
+a { color: var(--primary); text-decoration: none; }
+a:hover { color: var(--primary-hover); text-decoration: underline; text-underline-offset: 4px; }
+button, input, select, textarea { font: inherit; }
+:where(a, button, summary, input, select, textarea):focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.skip-link { position: fixed; left: 16px; top: -100px; z-index: 10; padding: 10px 16px; background: var(--panel); border-radius: var(--radius-control); }
+.skip-link:focus { top: 12px; }
+.topbar { background: var(--panel); border-bottom: 1px solid var(--line); }
+.header-inner { max-width: 1280px; min-height: 72px; margin: auto; padding: 12px 24px; display: flex; align-items: center; gap: 24px; }
+.back-link { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; color: var(--text-secondary); white-space: nowrap; }
+.back-link svg { width: 16px; height: 16px; }
+h1, h2, h3 { color: var(--text-strong); line-height: 1.4; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 18px; margin: 0 0 16px; }
+h3 { font-size: 15px; margin: 0 0 12px; }
+#delivery-settings { margin-left: auto; min-height: 44px; display: inline-flex; align-items: center; font-size: 13px; }
+main { max-width: 1280px; margin: auto; padding: 28px 24px 48px; }
+.page-context { margin-bottom: 20px; }
+.context-label { margin: 0 0 4px; font-size: 12px; color: var(--text-secondary); }
+#job { font-size: 22px; letter-spacing: -.02em; margin: 0 0 4px; overflow-wrap: anywhere; }
+#job:empty { display: none; }
+.sub, small { color: var(--text-secondary); font-size: 13px; }
+.page-context .sub { margin: 0; }
+#status { color: var(--text-strong); overflow-wrap: anywhere; }
+#status:not(:empty) { padding: 12px 16px; margin: 0 0 20px; background: var(--soft); border: 1px solid var(--line-strong); border-radius: var(--radius-control); }
+fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.layout { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 20px; align-items: start; }
+.card { min-width: 0; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow-panel); }
+.card > :last-child { margin-bottom: 0; }
+.sidebar h2 { margin-bottom: 4px; }
+.sidebar > .sub { margin: 0 0 20px; }
+label { display: block; margin: 0 0 16px; color: var(--text); font-weight: 500; }
+label small { display: block; font-weight: 400; margin-top: 6px; }
+input, select, textarea { display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-control); padding: 10px 12px; background: var(--panel); color: var(--text); font-weight: 400; }
+input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+input:disabled, select:disabled, textarea:disabled { background: var(--soft); color: var(--text-muted); cursor: not-allowed; }
+textarea { min-height: 132px; resize: vertical; line-height: 1.7; }
+#chat { min-height: 152px; }
+select { text-overflow: ellipsis; padding-right: 28px; }
+button { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; max-width: 100%; padding: 9px 16px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); border-radius: var(--radius-control); cursor: pointer; line-height: 1.5; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
+button:hover:not(:disabled) { background: var(--soft); border-color: var(--primary); color: var(--primary-hover); }
+button:active:not(:disabled) { background: var(--primary-soft); }
+button.primary { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); color: #fff; border-color: var(--primary-hover); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+#reload, #create button { width: 100%; }
+#new { margin: 20px 0 0; }
+#new summary { color: var(--primary); }
+#create { padding-top: 8px; }
+.required-note { margin: 0 0 16px; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.detail-heading { padding-bottom: 20px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
+#title { font-size: 20px; overflow-wrap: anywhere; margin-bottom: 12px; }
+.detail { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: var(--radius-control); padding: 16px; margin: 12px 0; line-height: 1.8; }
+#note { color: var(--text-secondary); margin: 0; }
+#note:empty { display: none; }
+.section-hint { margin: -4px 0 16px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.actions:not(:has(button:not([hidden]))) { display: none; }
+details { border-top: 1px solid var(--line); margin: 24px 0 0; }
+summary { cursor: pointer; min-height: 48px; padding: 12px 4px; color: var(--text-secondary); font-weight: 500; }
+summary:hover, details[open] > summary { color: var(--text-strong); }
+summary::marker { color: var(--text-muted); font-size: 11px; }
+details[open] > summary { margin-bottom: 4px; }
+#draft, #resolve, #receipt { margin-top: 24px; padding: 20px; background: var(--soft); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+#draft { background: var(--primary-soft); }
+#draft .detail { background: var(--panel); }
+#draft .actions { margin-bottom: 0; }
+#resolve label { margin-bottom: 12px; }
+.receipt-checks { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 12px; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; cursor: pointer; font-weight: 400; }
+.check input { width: 18px; min-height: 18px; height: 18px; margin: 0; accent-color: var(--primary); flex-shrink: 0; }
+#history { padding-left: 24px; margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+#history li { padding: 8px 0 12px 4px; overflow-wrap: anywhere; }
+#history li + li { border-top: 1px solid var(--line); }
+#empty { min-height: 380px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 48px 28px; }
+.empty-content { max-width: 360px; }
+.empty-icon { display: block; width: 64px; height: 64px; margin: 0 auto 24px; color: var(--primary); }
+#empty h2 { margin-bottom: 12px; }
+#empty p { color: var(--text-secondary); margin: 0; line-height: 1.9; }
+.empty-guide { margin-top: 24px !important; font-size: 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
+  .card { padding: 20px; }
+  .fields { grid-template-columns: 1fr; gap: 0; }
+}
+@media (max-width: 760px) {
+  .header-inner { flex-wrap: wrap; gap: 0 16px; padding: 12px 16px; }
+  .header-inner h1 { order: 3; flex-basis: 100%; padding: 8px 0 4px; }
+  main { padding: 20px 16px max(32px, env(safe-area-inset-bottom)); }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .page-context { margin-bottom: 16px; }
+  #job { font-size: 20px; }
+  .card { padding: 20px 16px; }
+  input, select, textarea { font-size: 16px; }
+  #empty { min-height: 280px; padding: 32px 20px; }
+  #draft, #resolve, #receipt { padding: 16px; }
+  .actions > button { flex: 1 1 160px; }
+  #analyze, #received, #resolve-action { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">跳到工作台</a>
+<header class="topbar">
+  <div class="header-inner">
+    <a class="back-link" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>招聘后台</a>
+    <h1>作品投递工作台</h1>
+    <a id="delivery-settings">修改发送方式</a>
+  </div>
+</header>
+<main id="main-content" tabindex="-1">
+  <div class="page-context">
+    <p class="context-label">当前岗位</p>
+    <h2 id="job"></h2>
+    <p class="sub">登记候选人、核对资料，跟进作品投递与人工批改。</p>
+  </div>
+  <div id="status" role="status" aria-live="polite" aria-atomic="true">正在读取岗位…</div>
+  <fieldset id="controls" disabled aria-label="候选人作品投递操作">
+    <div class="layout">
+      <aside class="card sidebar" aria-labelledby="candidate-heading">
+        <h2 id="candidate-heading">候选人</h2>
+        <p class="sub">选择已有记录，或登记新候选人。</p>
+        <label for="cases">登记记录<select id="cases"></select></label>
+        <button id="reload" type="button">刷新记录</button>
+        <details id="new">
+          <summary>登记新候选人</summary>
+          <form id="create">
+            <p class="sub required-note">以下三项均为必填。</p>
+            <label for="account">招聘账号<input id="account" name="account" required maxlength="100" placeholder="例如 company-3" autocomplete="off" spellcheck="false"></label>
+            <label for="name">候选人姓名<input id="name" name="candidate-name" required maxlength="100" placeholder="填写候选人姓名" autocomplete="off"></label>
+            <label for="reference">会话标识
+              <input id="reference" name="reference" required maxlength="120" placeholder="会话编号或备注" aria-describedby="reference-hint" autocomplete="off">
+              <small id="reference-hint">用于区分同名候选人，在同一账号内需保持唯一。</small>
+            </label>
+            <button class="primary" type="submit">建立记录</button>
+          </form>
+        </details>
+      </aside>
+      <section class="card" id="empty" aria-labelledby="empty-heading">
+        <div class="empty-content">
+          <svg class="empty-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect x="8" y="12" width="40" height="44" rx="6" fill="var(--primary-soft)"/>
+            <path d="M22 8h20l12 12v28a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V12a4 4 0 0 1 4-4Z" fill="var(--panel)" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M42 8v12h12M27 29h18M27 36h18M27 43h10" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <h2 id="empty-heading">从候选人记录开始</h2>
+          <p>在候选人面板选择或建立记录，录入聊天、在线资料或简历文字后，即可初筛。</p>
+          <p class="empty-guide">资料判定 → 作品投递 → 人工批改</p>
+        </div>
+      </section>
+      <section class="card" id="detail" hidden aria-labelledby="title">
+        <div class="detail-heading"><h2 id="title"></h2><p id="note" class="detail"></p></div>
+        <div id="source-fields">
+          <h3>候选人资料</h3>
+          <p class="sub section-hint" id="source-hint">按来源粘贴原文，每项最多 6,000 字。</p>
+          <label for="chat">聊天文字或截图转写<textarea id="chat" maxlength="6000" placeholder="粘贴候选人的聊天内容或截图转写文字" aria-describedby="source-hint"></textarea></label>
+          <div class="fields">
+            <label for="profile">BOSS 在线资料<textarea id="profile" maxlength="6000" placeholder="粘贴在线资料中的教育、专业与经历" aria-describedby="source-hint"></textarea></label>
+            <label for="resume">简历文字<textarea id="resume" maxlength="6000" placeholder="粘贴简历中的相关文字" aria-describedby="source-hint"></textarea></label>
+          </div>
+          <button class="primary" id="analyze" type="button">保存资料并判定</button>
+        </div>
+        <details><summary>查看判定依据与资料</summary><p id="evidence" class="detail"></p></details>
+        <div id="draft" hidden>
+          <h3 id="step"></h3>
+          <p class="sub section-hint">复制话术并在 BOSS 发送后，再登记发送结果。</p>
+          <p id="message" class="detail"></p>
+          <div class="actions"><button id="copy" type="button">复制话术</button><button id="sent" type="button">登记已在 BOSS 发送</button></div>
+        </div>
+        <div class="actions"><button id="attachment" type="button">收到附件请求</button><button id="handoff" type="button">转人工</button><button id="return" type="button">恢复原阶段</button></div>
+        <div id="resolve" hidden>
+          <label for="decision">人工复核结论<select id="decision"><option value="S2">符合条件，引导邮箱投递</option><option value="S3">学历或届别不符</option><option value="S4">明确专业不符</option></select></label>
+          <button id="resolve-action" type="button">登记复核并生成话术</button>
+        </div>
+        <div id="receipt" hidden>
+          <h3>人工核对投递邮箱</h3>
+          <p class="sub section-hint">确认简历与作品集均已收到后，登记进入待批改。</p>
+          <div class="receipt-checks">
+            <label class="check"><input type="checkbox" id="has-resume">已收到简历</label>
+            <label class="check"><input type="checkbox" id="has-portfolio">已收到作品集</label>
+          </div>
+          <button id="received" type="button">登记收齐，进入待批改</button>
+        </div>
+        <div class="actions"><button id="review" type="button">登记人工批改完成</button><button id="close" type="button">关闭记录</button></div>
+        <details><summary>处理记录</summary><ol id="history"></ol></details>
+      </section>
+    </div>
+  </fieldset>
+</main>
+</body>
+</html>

@@ -12,6 +12,7 @@ import {monitorRoot,readStatus,queueCommand} from './monitor-daemon.mjs';
 import {isRecentRow} from './recent-conversations.mjs';
 import {buildOperations,conversationRef} from './dashboard-metrics.mjs';
 import {readDashboardSettings,saveAssessmentSettings,resolveSkillConfig} from './dashboard-settings.mjs';
+import {readAiConfigSettings,saveAiConfigSettings} from './ai-config-settings.mjs';
 import {handoffReviewAt} from './handoff-recovery.mjs';
 import {buildAiAccessGuide} from './ai-access-guide.mjs';
 import {describeNotification} from './notification-text.mjs';
@@ -23,8 +24,9 @@ import {conversationAssessment} from './conversation-assessment.mjs';
 function threadMessages(messages=[], receipts=[]){
   const sources=new Map();
   for(const receipt of receipts){
-    if(receipt.status!=='sent_confirmed'||!receipt.text)continue;
-    const source=receipt.messageId==='HUMAN'?'human':receipt.replySource==='llm'?'ai':null;
+    if(receipt.status!=='sent_confirmed'||!receipt.text||receipt.source==='boss_history')continue;
+    const automatic=receipt.replySource||receipt.id?.startsWith('auto-');
+    const source=receipt.messageId==='HUMAN'?'human':automatic?'ai':null;
     sources.set(receipt.text,sources.has(receipt.text)?null:source);
   }
   const outgoing=new Set();
@@ -46,16 +48,19 @@ export function buildDashboardPayload(state,status,jobs=[]){
   const operations=buildOperations(state,{accountId});
   const statsById=new Map(operations.conversations.map(c=>[c.id,c]));
   const receiptsByConversation=Map.groupBy(Object.values(state?.sentIntents||{}),intent=>intent.conversationId);
-  const conversations=Object.values(state?.conversations||{}).filter(c=>c.admitted!==false).map(c=>({
+  const conversations=Object.values(state?.conversations||{}).filter(c=>c.admitted!==false).map(c=>{
+    const messages=threadMessages(c.messages,receiptsByConversation.get(c.id));
+    return {
     assessmentDetail:conversationAssessment(c,jobs.find(job=>job.acceptedTitles.includes(c.jobTitle))),
     ...statsById.get(c.id),recent:isRecentRow(c.row,recentConfig,Date.now(),c),
     id:c.id,conversationRef:conversationRef(accountId,c.id),name:c.name,jobTitle:c.jobTitle,status:c.status,humanHandoff:!!c.human_handoff,
     handoff:{...c.handoff,reason:c.handoff?.reason||c.handoffReason,autoReviewAt:c.human_handoff&&state.runtime?.handoffAutoResumeEnabled?handoffReviewAt(c,state.runtime):null},fingerprint:c.fingerprint,quietUntil:c.pendingAt?c.pendingAt+30000:null,
     clarificationCount:Number(c.clarificationCount)||0,lastMessage:(c.messages||[]).findLast(m=>['incoming','outgoing','unknown'].includes(m.direction))||null,
-    messages:threadMessages(c.messages,receiptsByConversation.get(c.id)),
+    messages,aiReply:messages.some(message=>message.replySource==='ai'),humanReply:messages.some(message=>message.replySource==='human'),
     draft:c.draft||null,summary:c.summary||null,screening:c.screening||null,workflow:c.workflow||null,
     lastOutbound:c.lastOutbound||null,submission:c.submission?{materialsReceived:c.submission.materialsReceived,contentGraded:false,sender:c.submission.sender,attachments:c.submission.attachments.map(f=>({name:f.name,role:f.role,bytes:f.bytes}))}:null
-  }));
+    };
+  });
   return {checkedAt:new Date().toISOString(),status,account:state?.account?{displayName:state.account.displayName}:null,conversations,
     metrics:operations.counts,metricDefinitions:operations.definitions,period:operations.period,
     platforms:[{id:'boss',name:'BOSS直聘',connected:!!status?.running&&status?.runtime?.health==='observing',accounts:[{id:accountId,name:state?.account?.displayName||accountId,metrics:operations.counts}]}],
@@ -133,6 +138,12 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         }catch(e){return json(e.code==='PORTFOLIO_STATE_CHANGED'?409:400,{error:e.code||'PORTFOLIO_REQUEST_FAILED'});}
       }
       if(req.method==='GET'&&req.url==='/health')return json(200,{ok:true,app:'boss-recruiting-service',version:2});
+      if(req.method==='GET'&&req.url==='/api/recovery-status'){
+        try{const status=JSON.parse(await readFile(new URL('../.local/service/recovery.json',import.meta.url),'utf8'));
+          if(Date.now()-Date.parse(status.checkedAt)>20000)return json(200,{state:'attention',message:'自动恢复守护暂未响应，请打开恢复中心。'});
+          return json(200,status);
+        }catch{return json(200,{state:'attention',message:'恢复中心尚未启动，请使用桌面「招聘工作台」入口。'});}
+      }
       if(req.method==='GET'&&req.url==='/api/monitor-status'&&monitorControl)return json(200,{monitors:await monitorControl.status()});
       const monitorRoute=/^\/api\/monitors\/([a-z0-9][a-z0-9-]{1,48})$/.exec(req.url||'');
       if(monitorRoute&&req.method==='POST'&&monitorControl){
@@ -194,6 +205,15 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return json(400,{error:'INVALID_JSON'});}
         try{return json(200,await saveAssessmentSettings(path,input,verifyDownload?{verify:verifyDownload}:{}));}
         catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'SETTINGS_SAVE_FAILED'});}
+      }
+      if(req.url==='/api/ai-config'&&['GET','POST'].includes(req.method)){
+        if(req.headers['x-csrf-token']!==token)return json(403,{error:'INVALID_REQUEST_ORIGIN'});
+        const path=settingsPath||await resolveSkillConfig();
+        if(req.method==='GET')return json(200,await readAiConfigSettings(path));
+        if(req.headers.origin!==origin||!req.headers['content-type']?.startsWith('application/json'))return json(403,{error:'INVALID_REQUEST_ORIGIN'});
+        let body='';for await(const chunk of req)body+=chunk;if(body.length>12000)return json(413,{error:'REQUEST_TOO_LARGE'});
+        try{return json(200,await saveAiConfigSettings(path,JSON.parse(body)));}
+        catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'AI_CONFIG_SAVE_FAILED'});}
       }
       if(req.method==='GET'&&/^\/api\/receipts\/[a-f0-9-]{36}$/.test(requestUrl.pathname)){
         const selectedRoot=accountRoot(requestUrl.searchParams.get('accountId'));

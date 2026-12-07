@@ -56,7 +56,7 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
   }
   const check=()=>{
     const s=store.snapshot(),c=s.conversations[conversationId];
-    if(!c||!c.admitted||s.controls.paused||s.controls.stopRequested||s.runtime.humanActive||c.needsDetail||c.fingerprint!==fingerprint)fail('CONTEXT_CHANGED');
+    if(!c||!c.admitted||s.controls.paused||s.controls.stopRequested||s.runtime.humanActive||c.needsDetail||c.recoveryPending||c.fingerprint!==fingerprint)fail('CONTEXT_CHANGED');
     if(c.human_handoff&&!plan.humanReply)fail('HUMAN_HANDOFF');
     const manual=c.human_handoff&&plan.humanReply&&plan.messageId==='HUMAN'&&!!plan.commandId
       &&c.humanReply?.id===plan.commandId&&c.humanReply?.text===plan.text&&c.humanReply?.fingerprint===fingerprint;
@@ -65,6 +65,7 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     return c;
   };
   let c=check();
+  if(!plan.humanReply&&(c.messages||[]).some(m=>m.direction==='outgoing'&&m.text?.replace(/\s+/g,' ').trim()===plan.text.replace(/\s+/g,' ').trim()))fail('DUPLICATE_OR_UNKNOWN_OUTBOUND');
   const duplicate=Object.values(store.snapshot().sentIntents).find(i=>i.conversationId===conversationId&&(['send_unknown','send_attempt_started'].includes(i.status)||(i.text===plan.text&&i.status==='sent_confirmed')));
   if(duplicate)fail('DUPLICATE_OR_UNKNOWN_OUTBOUND');
   const previous=store.snapshot().sentIntents[id];
@@ -79,7 +80,16 @@ export async function executeServicePlan({store,browser,config,conversationId,fi
     await store.transaction(s=>ingestSnapshot(s,snapshot,config,clock()));
     await processControls();c=check();
     if(snapshot.activity.typing||snapshot.activity.handoffRequired)fail('HUMAN_ACTIVE');
-    await store.transaction(s=>{s.sentIntents[id]={id,...(plan.humanReply?{commandId:plan.commandId}:{}),retryOf:previous?baseId:null,conversationId,text:plan.text,replySource:plan.replySource||'configured',messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};});prepared=true;
+    await store.transaction(s=>{
+      const candidate=s.conversations[conversationId];
+      // Terminal conversations are removed from the active cache. Retain the
+      // rejection evidence with the send receipt so the decision stays auditable.
+      const decision=plan.messageId==='S4'?{screeningAudit:{candidateName:candidate.name,jobTitle:candidate.jobTitle,
+        reason:plan.reason||plan.screening?.reason||null,analysisSource:candidate.analysis?.analysisSource||null,
+        analysisError:candidate.analysis?.analysisError||null,portfolioFacts:candidate.analysis?.portfolioFacts||null,
+        education:candidate.analysis?.education||null}}:{};
+      s.sentIntents[id]={id,...decision,...(plan.humanReply?{commandId:plan.commandId}:{}),retryOf:previous?baseId:null,conversationId,text:plan.text,replySource:plan.replySource||'configured',messageId:plan.messageId,workflowStage:plan.nextStage,status:'prepared',fileIntentId:plan.fileIntentId||null,createdAt:now(),authorization:'用户于2026-11-10授权按配置的S1–S7持续自动处理'};
+    });prepared=true;
     const act=async(action,messages=snapshot.detail.messages)=>{
       const result=await browser.session.send('Runtime.evaluate',{expression:followupExpression({action,text:plan.text,expected:c,messages,account:config.expectedAccountDisplayName,owner:browser.owner}),returnByValue:true,timeout:4000});
       if(result.exceptionDetails||!result.result?.value||result.result.value.blocked)fail(result.result?.value?.blocked||'EDITOR_ACTION_FAILED');

@@ -33,10 +33,13 @@ function ownerIsAlive(owner) {
 }
 
 export class MonitorStore {
-  constructor(rootDir) {
+  constructor(rootDir,{recoverCorrupt=false}={}) {
     if (typeof rootDir !== 'string' || !rootDir.trim()) throw error('INVALID_STORE_ROOT', 'rootDir must be a non-empty path.');
     this.rootDir = rootDir;
     this.statePath = join(rootDir, 'state.json');
+    this.recoverCorrupt=recoverCorrupt;
+    this.checkpointPath=join(rootDir,'recovery-checkpoint.json');
+    this.checkpointVersion=null;this.checkpointAt=0;
     this.lockPath = join(rootDir, 'daemon.lock');
     this.state = null;
     this.lockToken = null;
@@ -52,9 +55,14 @@ export class MonitorStore {
     try {
       let loaded;
       let stateWasMissing = false;
-      try { loaded = JSON.parse(await readFile(this.statePath, 'utf8')); }
+      try { loaded = ensureShape(JSON.parse(await readFile(this.statePath, 'utf8'))); }
       catch (e) {
-        if (e.code === 'ENOENT') { loaded = defaultState(); stateWasMissing = true; }
+        if(this.recoverCorrupt&&(e.code==='ENOENT'||e instanceof SyntaxError||e.code==='STATE_INVALID')){
+          try{loaded=ensureShape(JSON.parse(await readFile(this.checkpointPath,'utf8')));stateWasMissing=true;loaded.events.push({type:'cache_restored',at:new Date().toISOString()});}
+          catch{if(e.code!=='ENOENT')throw error('STATE_CORRUPT','Cache and recovery checkpoint could not be read.');}
+        }
+        if(loaded){ /* Verified checkpoint restored, retaining outbound audit. */ }
+        else if (e.code === 'ENOENT') { loaded = defaultState(); if(this.recoverCorrupt)loaded.runtime.rebuildFromBoss=true;stateWasMissing = true; }
         else if (e instanceof SyntaxError) throw error('STATE_CORRUPT', 'Durable monitor state is not valid JSON; refusing to overwrite it.', { cause:e });
         else throw e;
       }
@@ -128,6 +136,13 @@ export class MonitorStore {
       await handle.writeFile(JSON.stringify(state, null, 2) + '\n', 'utf8');
       await handle.sync();
       await handle.close(); handle = null;
+      const checkpointVersion=this.recoverCorrupt?JSON.stringify([state.sentIntents,state.controls,Object.values(state.conversations).filter(c=>c.humanReply||c.handoff?.draftPresent).map(c=>[c.id,c.humanReply,c.handoff?.draftPresent])]):null;
+      if(this.recoverCorrupt&&(checkpointVersion!==this.checkpointVersion||Date.now()-this.checkpointAt>=30000)){
+        const checkpointTemp=temp+'.checkpoint';
+        let backup;
+        try{backup=await open(checkpointTemp,'wx');await backup.writeFile(JSON.stringify(state,null,2)+'\n','utf8');await backup.sync();await backup.close();backup=null;await renameWithRetry(checkpointTemp,this.checkpointPath);this.checkpointVersion=checkpointVersion;this.checkpointAt=Date.now();}
+        finally{await backup?.close().catch(()=>{});await rm(checkpointTemp,{force:true}).catch(()=>{});}
+      }
       await renameWithRetry(temp, this.statePath);
     } catch (e) {
       await handle?.close().catch(() => {});

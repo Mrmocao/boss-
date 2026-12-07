@@ -21,6 +21,7 @@ import {assessmentRevision} from './dashboard-settings.mjs';
 import {reviewIdleHandoff,HUMAN_REPLY_TIMEOUT_MS} from './handoff-recovery.mjs';
 import {archiveInactiveConversations} from './conversation-retention.mjs';
 import {readJobProfiles,contextForJob} from './job-settings.mjs';
+import {technicalHandoff,recoveryProtected,rebuildHistoryProgress} from './conversation-recovery.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const iso = () => new Date().toISOString();
@@ -32,7 +33,7 @@ const configuredProfile = (() => {
   } catch { return 'company-2'; }
 })();
 export const monitorRoot = monitorRootForProfile(configuredProfile);
-const commands = new Set(['pause', 'resume', 'stop', 'takeover', 'resume-conversation', 'retry-model','human-reply','human-draft']);
+const commands = new Set(['pause', 'resume', 'stop', 'resync', 'takeover', 'resume-conversation', 'retry-model','human-reply','human-draft']);
 export async function readMonitorConfig(configPath = join(projectRoot, 'config', 'monitor.json')) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const automatic=config.mode==='automatic';
@@ -49,7 +50,7 @@ export async function readMonitorConfig(configPath = join(projectRoot, 'config',
   const effective=await applySkillConfig(config, projectRoot);
   if(config.mode!=='automatic')return effective;
   const jobProfiles=await readJobProfiles();
-  return {...effective,jobProfiles,acceptedTitles:jobProfiles.jobs.flatMap(job=>job.acceptedTitles)};
+  return {...effective,reconcileFromBoss:true,jobProfiles,acceptedTitles:jobProfiles.jobs.flatMap(job=>job.acceptedTitles)};
 }
 
 export async function importSeed(store, config, folder = join(projectRoot, '.local', 'validation', 'yesterday-conversation-20261106')) {
@@ -104,7 +105,10 @@ export async function queueCommand(command, conversationId, root = monitorRoot, 
 export async function readStatus(root = monitorRoot) {
   let state;
   try { state = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return {running:false, health:'not_started'}; throw e; }
+  catch (e) {
+    if(e.code==='ENOENT'||e instanceof SyntaxError){try{state=JSON.parse(await readFile(join(root,'recovery-checkpoint.json'),'utf8'));}catch{if(e.code==='ENOENT')return {running:false,health:'not_started'};throw e;}}
+    else throw e;
+  }
   let running = false;
   try {
     const owner = JSON.parse(await readFile(join(root, 'daemon.lock', 'owner.json'), 'utf8'));
@@ -154,6 +158,10 @@ export async function processCommands(store, browser, root, runId, config) {
       await store.transaction(state => {
         const c = state.conversations[request.conversationId];
         switch (request.command) {
+          case 'resync':
+            state.runtime.resyncRequestedAt=iso();
+            state.runtime.recovery={state:'queued',message:'正在重新读取 BOSS 列表和聊天',at:iso()};
+            break;
           case 'human-draft':
             if(!c?.admitted||typeof request.hasDraft!=='boolean')throw Object.assign(new Error('Invalid draft activity'),{code:'INVALID_DRAFT_ACTIVITY'});
             if(!c.human_handoff&&request.hasDraft)markHandoff(state,c.id,'explicit_manual_takeover');
@@ -223,10 +231,11 @@ export async function runMonitor({once = false, root = monitorRoot, config,
   browser, model = proposeReply, analyzer=analyzeWorkflow, sender=executeServicePlan, policy} = {}) {
   config ??= await readMonitorConfig();
   browser ??= new MonitorBrowser(config);
-  const store = await new MonitorStore(root).init();
+  const store = await new MonitorStore(root,{recoverCorrupt:!!config.reconcileFromBoss}).init();
   const runId = randomUUID();
   let stopped = false, connected = false, lastReconcile = 0, retryAt = 0, failures = 0;
   let lastMailRead=0;
+  let resyncRequested=!!config.reconcileFromBoss;
   const stop = () => { stopped = true; };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   try {
@@ -249,6 +258,7 @@ export async function runMonitor({once = false, root = monitorRoot, config,
           }
           if(c.human_handoff&&!c.handoff?.openedAt)c.handoff={...c.handoff,openedAt:iso()};
           c.needsDetail=true;if(config.mode==='automatic'){recoverWorkflow(c,state.sentIntents);if(c.pendingAt!==null)c.pendingAt=Date.now();}
+          if(config.reconcileFromBoss&&!recoveryProtected(c)&&(!c.human_handoff||technicalHandoff(c.handoffReason)||c.handoffReason==='SEND_RECEIPT_UNKNOWN'))c.recoveryPending={reason:'restart',requestedAt:iso()};
         }
       state.runtime = {...state.runtime, pid:process.pid, runId, startedAt:iso(), stoppedAt:null, health:'starting', mode:config.mode,
         profile:config.profile, replyMode:config.mode==='automatic'?'llm_first':'draft', sendEnabled:config.mode==='automatic'&&config.allowSend, modelEnabled:!!config.model.enabled,
@@ -288,6 +298,19 @@ export async function runMonitor({once = false, root = monitorRoot, config,
         }catch{ /* Keep last valid config; settings UI reports parse/save errors separately. */ }
       }
       await processCommands(store, browser, root, runId, config);
+      if(config.reconcileFromBoss)await store.transaction(s=>{
+        for(const c of Object.values(s.conversations)){
+          if(!technicalHandoff(c.handoffReason)||recoveryProtected(c)||!shouldInspectConversation({...c,needsDetail:true},config)||c.recoveryPending)continue;
+          if(Date.now()-(Date.parse(c.handoff?.openedAt)||0)<Math.min(300000,30000*2**Math.min(c.recovery?.attempts||0,3)))continue;
+          c.recoveryPending={reason:'technical_retry',requestedAt:iso()};c.needsDetail=true;
+        }
+      });
+      if(store.snapshot().runtime.resyncRequestedAt){
+        resyncRequested=true;
+        await store.transaction(s=>{delete s.runtime.resyncRequestedAt;for(const c of Object.values(s.conversations)){
+          if(!recoveryProtected(c)&&(!c.human_handoff||technicalHandoff(c.handoffReason)))c.recoveryPending={reason:'requested_resync',requestedAt:iso()};
+        }});
+      }
       if (store.snapshot().controls.stopRequested || stopped) break;
       await store.transaction(s=>archiveInactiveConversations(s,config));
       if(config.mode==='automatic'&&Date.now()-lastMailRead>15000){try{await consumeMailbox(store);lastMailRead=Date.now();}catch{await store.transaction(s=>{s.runtime.mailbox={status:'read_error'};});}}
@@ -303,17 +326,34 @@ export async function runMonitor({once = false, root = monitorRoot, config,
           }
           else if (Date.now() - lastReconcile >= config.reconcileMs) { snapshot = await browser.scanStep(); lastReconcile = Date.now(); }
           else snapshot = await browser.poll();
+          if(resyncRequested&&!snapshot.activity?.typing&&!snapshot.activity?.hasDraft){
+            await store.transaction(s=>{s.runtime.recovery={state:'scanning',message:'正在重新核对 BOSS 会话列表',at:iso()};s.runtime.heartbeatAt=iso();});
+            snapshot=await browser.scanStep({full:true});lastReconcile=Date.now();resyncRequested=false;
+          }
           await store.transaction(s => {ingestSnapshot(s, snapshot, config);archiveInactiveConversations(s,config);if(snapshot.coverage?.scanStopReason)s.runtime.lastScan={...snapshot.coverage,checkedAt:iso()};});
+          if(config.reconcileFromBoss)await store.transaction(s=>{
+            for(const c of Object.values(s.conversations))if(c.historyRebuildPending&&c.detail){const context=contextForJob(config,policy,c.jobTitle);rebuildHistoryProgress(s,c,context.policy,context.config);}
+          });
           if(config.mode==='automatic'&&config.autoResumeHandoff){
             const recovery=await reviewIdleHandoff({store,browser,config,policy,analyzer,processControls:()=>processCommands(store,browser,root,runId,config)});
             if(recovery.reviewed){snapshot=await browser.poll({force:true});await store.transaction(s=>ingestSnapshot(s,snapshot,config));}
           }
-          const candidate = Object.values(store.snapshot().conversations).find(c => c.admitted !== false
+          const recoveryCandidate=config.reconcileFromBoss?snapshot.rows.find(row=>{
+            const c=store.snapshot().conversations[row.domRowId];
+            return c?.recoveryPending&&!recoveryProtected(c)&&config.acceptedTitles.includes(row.jobTitle)&&shouldInspectConversation({...c,row,needsDetail:true},config);
+          }):null;
+          const candidate = recoveryCandidate || Object.values(store.snapshot().conversations).find(c => c.admitted !== false
             && config.acceptedTitles.includes(c.jobTitle) && c.needsDetail && shouldInspectConversation(c,config) && (!c.human_handoff||c.humanReply)
             && snapshot.rows.some(row => row.domRowId===c.domRowId && row.name===c.name && row.jobTitle===c.jobTitle));
-          if (candidate && !snapshot.activity.typing && Date.now() - snapshot.activity.lastHumanAt > 15000) {
-            snapshot = await browser.openConversation(candidate);
-            await store.transaction(s => ingestSnapshot(s, snapshot, config));
+          if (candidate && !snapshot.activity.typing && !snapshot.activity.hasDraft && Date.now() - (snapshot.activity.lastHumanAt||0) > 15000) {
+            try{
+              snapshot = await browser.openConversation(candidate,{reviewOnly:!!recoveryCandidate});
+              await store.transaction(s => {ingestSnapshot(s, snapshot, config);const c=s.conversations[candidate.domRowId];if(c?.historyRebuildPending){const context=contextForJob(config,policy,c.jobTitle);rebuildHistoryProgress(s,c,context.policy,context.config);}});
+            }catch(e){
+              if(!config.reconcileFromBoss||!['CONVERSATION_MISMATCH','DETAIL_IDENTITY_CHANGED','IDENTITY_CHANGED','CONVERSATION_UNAVAILABLE'].includes(e.code))throw e;
+              await store.transaction(s=>{s.runtime.recovery={state:'retrying',message:'会话发生变化，正在重新获取资料',at:iso()};});
+              resyncRequested=true;
+            }
           }
           for (const c of dueConversations(store.snapshot(), config)) {
             if(store.snapshot().runtime.identityConflicts?.some(row=>row.id===c.domRowId))continue;
@@ -386,12 +426,14 @@ export async function runMonitor({once = false, root = monitorRoot, config,
           }
           failures = 0; retryAt = 0;
           await store.transaction(s => { Object.assign(s.runtime, {health:'observing', lastObservationAt:iso(),
-            coverage:snapshot.coverage, targetId:browser.target?.id, lastError:null}); });
+            coverage:snapshot.coverage, targetId:browser.target?.id, lastError:null,retryAt:null});
+            if(config.reconcileFromBoss)s.runtime.recovery={state:resyncRequested?'retrying':'ready',message:resyncRequested?'正在重新核对会话':'已与 BOSS 同步，正在自动处理',at:iso()}; });
         }
       } catch (e) {
         const transient = ['OBSERVATION_CHANGED','DETAIL_CHANGED','HUMAN_ACTIVE','HUMAN_HANDOFF','CONVERSATION_MISMATCH'].includes(e.code);
         if (!transient) { await browser.close().catch(() => {}); connected = false; }
         failures++;
+        if(config.reconcileFromBoss&&['IDENTITY_CHANGED','DETAIL_IDENTITY_CHANGED','CONVERSATION_MISMATCH','OBSERVATION_CHANGED'].includes(e.code))resyncRequested=true;
         retryAt = Date.now() + Math.min(30000, config.tickMs * 2 ** Math.min(failures,4));
         await store.transaction(s => {
           const code = e.code || 'MONITOR_ERROR';

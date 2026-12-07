@@ -30,10 +30,11 @@ const detailProbe = `(() => {
       const system = !fileName && !!e.querySelector('.item-system,.message-card-wrap');
       const content = fileName || e.querySelector('.text-content')?.innerText?.trim() || null;
       const timestamp = e.querySelector('.message-time')?.innerText?.trim() || null;
+      const deliveryStatus=e.querySelector('.status.status-delivery,.status.status-read')?.innerText?.trim()||null;
       const raw = e.innerText?.trim() || '';
       return { localIndex:index, direction:system ? 'system' : friend && !myself ? 'incoming' : myself && !friend ? 'outgoing' : 'unknown',
         kind:system ? 'system_card' : fileName ? 'attachment' : content ? 'text' : 'unknown', text:content, displayText:raw.slice(0,4000),
-        observedTime:timestamp, identityConfidence:'dom_order_unverified', sourceLocator:'.chat-message-list .message-item', sourceDomIndex:index };
+        observedTime:timestamp, deliveryStatus, identityConfidence:'dom_order_unverified', sourceLocator:'.chat-message-list .message-item', sourceDomIndex:index };
     }).filter(Boolean);
   const resumeButton = Array.from(conversation.querySelectorAll('.resume-btn-online')).find(visible);
   return { account:{displayName:document.querySelector('.top-profile-logout .user-name')?.innerText?.trim() || null, identityConfidence:'display_only'},

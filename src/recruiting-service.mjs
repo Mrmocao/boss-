@@ -9,6 +9,8 @@ import {monitorRoot,monitorRootForProfile,readStatus,queueCommand,readMonitorCon
 import {startMonitorWeb} from './monitor-web.mjs';
 import {startAutomationApi} from './automation-api.mjs';
 import {listAccounts,recoverAccount} from './account-manager.mjs';
+import {recoveryDecision} from './recovery-status.mjs';
+import {stopOwnedProcess} from './recovery-supervisor.mjs';
 
 const root=resolve(projectRoot,'.local/service');
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -45,9 +47,11 @@ export async function serviceStatus(){
   }catch{return {running:false,status:'stopped'};}
 }
 export async function runService(){
-  const store=await new MonitorStore(root).init();
+  const store=await new MonitorStore(root,{recoverCorrupt:true}).init();
+  const previousMailPid=store.snapshot().runtime?.mailWorkerPid;
+  if(previousMailPid)await stopOwnedProcess(previousMailPid,resolve(projectRoot,'scripts/mail_worker.py')).catch(()=>{});
   let stopping=false,web,automationApi,apiStatus='disabled',mail,lastMail=0;
-  const monitors=new Map(),lastLaunch=new Map(),stopRequested=new Set();
+  const monitors=new Map(),lastLaunch=new Map(),stopRequested=new Set(),lastMonitorRecovery=new Map();
   const browserRecovery=new Map();
   const signal=()=>{stopping=true;};process.on('SIGTERM',signal);process.on('SIGINT',signal);
   const launch=(file,args,label)=>{
@@ -76,6 +80,10 @@ export async function runService(){
       if(action==='start'||action==='stop'){
         selection[profile]=action==='start';await writeSelection(selection);
         if(action==='stop')await queueCommand('stop',undefined,definition.root).catch(e=>{if(e.code!=='MONITOR_OFFLINE')throw e;});
+      }else if(action==='recover'){
+        selection[profile]=true;await writeSelection(selection);
+        if((await readStatus(definition.root)).running)await queueCommand('resync',undefined,definition.root);
+        browserRecovery.delete(profile);lastMonitorRecovery.delete(profile);
       }else if(action==='pause'||action==='resume')await queueCommand(action,undefined,definition.root);
       else throw Object.assign(new Error('Unknown monitor action'),{code:'MONITOR_ACTION_INVALID'});
       return (await monitorStatus()).find(item=>item.profile===profile);
@@ -86,10 +94,20 @@ export async function runService(){
     while(!stopping){
       try{await readFile(resolve(root,'stop'));stopping=true;continue;}catch{}
       selection=await readSelection(config.profile);
+      let resyncAll=false;
+      try{await readFile(resolve(root,'resync-request'));await unlink(resolve(root,'resync-request'));resyncAll=true;}catch(e){if(e.code!=='ENOENT')throw e;}
       for(const definition of definitions.values()){
         const child=monitors.get(definition.profile),live=child&&child.exitCode===null&&!child.signalCode;
         const status=await readStatus(definition.root);
         if(selection[definition.profile]===true){
+          if(resyncAll&&status.running)await queueCommand('resync',undefined,definition.root);
+          const watchdog=recoveryDecision({...status.runtime,running:status.running,paused:status.controls?.paused},{lastAttemptAt:lastMonitorRecovery.get(definition.profile)||0});
+          if(watchdog.action==='restart'){
+            lastMonitorRecovery.set(definition.profile,Date.now());
+            browserRecovery.set(definition.profile,{state:'recovering',attemptedAt:Date.now(),message:'监控长时间未响应，正在自动重启'});
+            await stopOwnedProcess(status.runtime.pid,resolve(projectRoot,'src/monitor-daemon.mjs'));
+            continue;
+          }
           const recoveryDue=Date.now()-(browserRecovery.get(definition.profile)?.attemptedAt||0)>30000;
           if(recoveryDue&&(!status.running||status.runtime?.health==='disconnected'||status.runtime?.lastError)){
             const recovery={attemptedAt:Date.now(),state:'recovering',error:null};browserRecovery.set(definition.profile,recovery);
@@ -100,6 +118,7 @@ export async function runService(){
             monitors.set(definition.profile,launch(process.execPath,[resolve(projectRoot,'src/monitor-daemon.mjs'),'run','--profile',definition.profile,'--root',definition.root,'--config',definition.configPath],`monitor-${definition.profile}`));
             lastLaunch.set(definition.profile,Date.now());stopRequested.delete(definition.profile);
           }
+          if(status.runtime?.health==='observing'&&!status.runtime.lastError)browserRecovery.set(definition.profile,{state:'ready',message:'已与 BOSS 同步',at:new Date().toISOString()});
         }else if(status.running&&!stopRequested.has(definition.profile)){
           await queueCommand('stop',undefined,definition.root).catch(e=>{if(e.code!=='MONITOR_OFFLINE')throw e;});stopRequested.add(definition.profile);
         }

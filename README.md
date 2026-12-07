@@ -16,6 +16,18 @@
 
 岗位规则配置初稿已建立：[岗位要求与聊天采集初稿](docs/job-requirements-draft.md) 和 [岗位模板填写表](docs/job-template-fillable.yaml)。当前三个岗位的要求只依据沟通列表中的岗位名称推断，待补充 BOSS 职位详情后批准版本。
 
+## 一键启动工作台
+
+Windows 用户直接双击仓库根目录的 `start-workbench.bat`。脚本会启动本地恢复中心，等待工作台就绪，然后打开 `http://127.0.0.1:19336/`。
+
+也可以在 PowerShell 中执行：
+
+```powershell
+npm run workbench:start
+```
+
+已有服务运行时不会重复启动。启动超时后打开 `http://127.0.0.1:19339/` 查看恢复状态。首次使用前需要先完成 BOSS 招聘账号登录，具体步骤见[快速启动说明](docs/quick-start.md)。
+
 ## 采集沟通列表
 
 已登录公司专用浏览器并进入沟通页后执行：

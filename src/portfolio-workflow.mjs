@@ -85,6 +85,20 @@ export async function analyzePortfolio(config, job, sources, fetchImpl = fetch) 
   }
 }
 
+const shanghaiYear = now => Number(new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'Asia/Shanghai'}).format(now));
+const cohortBadge = /^(?:20)?\d{2}(?:年(?:应届生?|毕业)|届(?:应届)?(?:毕业)?生?)$/;
+const cohortYear = text => Number(text.match(/^\d+/)?.[0]?.replace(/^(\d{2})$/,'20$1'));
+
+// A graduation cohort is not proof of having left school. Reject only on an
+// affirmative statement, or an explicitly completed graduation in a past year.
+function provesNotEnrolled(fact, now=new Date()) {
+  const quote=String(fact?.quote||'');
+  if(/未毕业|没(?:有)?毕业|还未|尚未|预计|将于|明年|后年|不是|并非/.test(quote))return false;
+  if(/已(?:经)?毕业|不(?:再)?在读|已(?:经)?退学/.test(quote))return true;
+  const match=quote.match(/(?:^|[^\d])((?:20)?\d{2})年毕业(?!生)/);
+  return !!match && cohortYear(match[1])<shanghaiYear(now);
+}
+
 export function validateFacts(raw, sources) {
   const facts = {};
   for (const key of ['level','year','grade','major','enrollment','majorType','concern','experience','intent','attachment','soft']) {
@@ -97,6 +111,7 @@ export function validateFacts(raw, sources) {
     if (['level','grade','major'].includes(key) && !fact.quote.includes(fact.value)) portfolioError('MODEL_OUTPUT_INVALID');
     if (key === 'year' && (!/^20\d{2}$/.test(fact.value) || !(fact.quote.includes(fact.value)||new RegExp('(?:^|[^0-9])'+fact.value.slice(-2)+'(?:年|届)').test(fact.quote)))) portfolioError('MODEL_OUTPUT_INVALID');
     if (key === 'enrollment' && !['在读','已毕业','不在读'].includes(fact.value)) portfolioError('MODEL_OUTPUT_INVALID');
+    if (key === 'enrollment' && fact.value !== '在读' && !provesNotEnrolled(fact)) portfolioError('MODEL_OUTPUT_INVALID');
     if (key === 'majorType' && fact.value !== '非对口') portfolioError('MODEL_OUTPUT_INVALID');
     facts[key] = {value:fact.value,source:fact.source,quote:fact.quote};
   }
@@ -106,34 +121,61 @@ export function validateFacts(raw, sources) {
 const emptyPortfolioFacts = () => ({level:null,year:null,grade:null,major:null,enrollment:null,majorType:null,
   concern:null,experience:null,intent:null,attachment:null,soft:null});
 const localFact = (value, quote) => ({value, quote, source:'profile'});
+// Keep automatic exclusion narrower than model classification: technical or
+// cross-disciplinary names outside this set need review, not a guessed rejection.
+const clearNonArtMajors = new Set(['机械工程','机械制造及其自动化','法学','法律','英语','汉语言文学',
+  '工商管理','行政管理','会计学','财务管理','市场营销','计算机科学与技术','软件工程','网络工程',
+  '信息安全','信息安全与管理','人工智能']);
 
-export function fallbackPortfolioFacts(job, sources = {}) {
+export function fallbackPortfolioFacts(job, sources = {}, now=new Date()) {
   const facts = emptyPortfolioFacts();
   const profile = String(sources.profile || '');
-  const educationLine = profile.split(/\r?\n/).map(line => line.trim()).find(line =>
+  const lines=profile.split(/\r?\n/).map(line=>line.trim());
+  const educationLines = lines.filter(line =>
     /·\s*(?:大专|专科|本科|硕士|博士)\s*$/.test(line));
+  if(educationLines.length>1){
+    facts.concern=localFact('多段教育经历需要核对，不能拼接学历与届别',educationLines.join('\n'));
+    return facts;
+  }
+  const educationLine=educationLines[0];
   const education = educationLine?.match(/^.+?·\s*(.+?)\s*·\s*(大专|专科|本科|硕士|博士)\s*$/);
   if (education) {
     facts.major = localFact(education[1].trim(), educationLine);
     facts.level = localFact(education[2], educationLine);
   }
-  const yearMatch = profile.match(/(?:^|[^\d])((?:19|20)?\d{2})\s*年(?:毕业|届|应届)/);
-  if (yearMatch) {
-    const value = yearMatch[1].length === 2 ? '20' + yearMatch[1] : yearMatch[1];
-    facts.year = localFact(value, yearMatch[0].trim());
-    facts.enrollment = localFact('已毕业', yearMatch[0].trim());
-  } else if (/在读|学生/.test(profile)) {
-    const quote = profile.match(/.{0,8}(?:在读|学生).{0,8}/)?.[0]?.trim() || '在读';
-    facts.enrollment = localFact('在读', quote);
+  const badges=lines.filter(line=>cohortBadge.test(line));
+  const periods=lines.filter(line=>/^\d{4}\s*[-至—]\s*\d{4}$/.test(line));
+  const year=badges.length===1?cohortYear(badges[0]):null;
+  const period=periods.length===1?periods[0].match(/^(\d{4})\s*[-至—]\s*(\d{4})$/):null;
+  if(badges.length>1||periods.length>1||(year&&period&&(Number(period[2])!==year||Number(period[1])>shanghaiYear(now)))){
+    facts.concern=localFact('毕业届别与教育时间范围不一致，需核对',profile);
+    return facts;
   }
-  const grade = profile.match(/大[一二三四]|研[一二三]/)?.[0];
+  if(year)facts.year=localFact(String(year),badges[0]);
+  const completed=lines.find(line=>!line.includes('·')&&provesNotEnrolled({quote:line},now));
+  const enrolled=lines.find(line=>/^(?:目前|现在|仍|还)?(?:在读|在校生|未毕业|尚未毕业|还没(?:有)?毕业)$/.test(line));
+  if(completed&&((year&&year>shanghaiYear(now))||enrolled)){
+    facts.concern=localFact('毕业状态与在读资料冲突，需核对',profile);
+    return facts;
+  }
+  if(completed)facts.enrollment=localFact('已毕业',completed);
+  else if(enrolled)facts.enrollment=localFact('在读',enrolled);
+  else if(education&&year===Number(job?.cohort)&&period&&Number(period[2])===year&&shanghaiYear(now)<=year)
+    facts.enrollment=localFact('在读',period[0]);
+  const grade = lines.find(line=>/^(大[一二三四]|研[一二三])$/.test(line));
   if (grade) facts.grade = localFact(grade, grade);
   const chat = String(sources.chat || '');
+  // The fallback cannot resolve free-form corrections or merge schools. Preserve
+  // the higher-priority chat for review instead of rejecting on a profile badge.
+  if(/毕业|应届|\d{2,4}届|在读|就读|大[一二三四]|研[一二三]|专业|本科|大专|专科|硕士|博士/.test(chat)){
+    facts.concern={value:'模型未能核实聊天中的教育陈述，需结合资料复核',quote:chat,source:'chat'};
+  }
+  if(sources.resume)facts.concern={value:'模型未能核实补充简历中的教育经历',quote:sources.resume,source:'resume'};
   if (/附件|简历文件|上传简历/.test(chat)) {
-    facts.attachment = localFact('附件', chat.match(/.{0,12}(?:附件|简历文件|上传简历).{0,12}/)?.[0] || chat);
+    facts.attachment = {value:'附件',quote:chat.match(/.{0,12}(?:附件|简历文件|上传简历).{0,12}/)?.[0] || chat,source:'chat'};
   }
   if (job?.intent && new RegExp(job.intent).test(chat)) {
-    facts.intent = localFact(job.intent, chat.match(new RegExp('.{0,20}' + job.intent + '.{0,20}'))?.[0] || job.intent);
+    facts.intent = {value:job.intent,quote:chat,source:'chat'};
   }
   return facts;
 }
@@ -149,6 +191,7 @@ export function screenPortfolio(job, facts, asked) {
   const wrongLevel = level && !accepted;
   const wrongYear = year && year.value !== job.cohort;
   const wrongEnrollment = enrollment && enrollment.value !== '在读';
+  if(wrongEnrollment&&!provesNotEnrolled(enrollment))return {step:'S7',note:'没有已毕业或不在读的明确证据，需核对'};
   if (!major || !level || (!wrongLevel && !wrongYear && !wrongEnrollment && !excludedGrade && (!year || !enrollment))) {
     return {step:asked?'wait':'S5',note:'学历、在读状态、毕业年份或专业资料尚未齐全'};
   }
@@ -157,6 +200,7 @@ export function screenPortfolio(job, facts, asked) {
   if (wrongLevel) return {step:'S3',note:`岗位接受的学历为${job.education.join('、')}，与你目前的学历不匹配。`};
   if (excludedGrade) return {step:'S3',note:`你目前就读的${grade.value}年级不在这次实习的招募范围内。`};
   if (job.majors.includes(major.value)) return {step:'S2',note:'学历、届别和专业符合岗位要求'};
-  if (majorType && majorType.quote.includes(major.value)) return {step:'S4',note:'专业明确不对口'};
+  if(/美术|艺术|设计|动画|动漫|绘画|插画|漫画|雕塑|书法|影视/.test(major.value))return {step:'S7',note:'美术设计相关专业在白名单以外，需复核具体方向'};
+  if (clearNonArtMajors.has(major.value) && majorType && majorType.quote.includes(major.value)) return {step:'S4',note:'专业明确不对口'};
   return {step:'S7',note:'专业在白名单以外，方向或边界需人工确认'};
 }

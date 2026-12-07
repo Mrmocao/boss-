@@ -15,7 +15,14 @@ async function reportDraft(c,hasDraft){
 function draftInput(c,value){drafts.set(c.key,value);const previous=draftReports.get(c.key);const hasDraft=!!value.trim();
  if(!previous||previous.hasDraft!==hasDraft||Date.now()-previous.at>15000){draftReports.set(c.key,{hasDraft,at:Date.now()});reportDraft(c,hasDraft).catch(e=>banner('草稿保护同步失败：'+e.message+'；请暂停自动处理后编辑。'));}}
 const errors={INVALID_JOB_PROFILE:'请检查岗位名称和各项要求。',INVALID_JOB_EDUCATION_OR_TITLE:'请填写职位名称，并从本科、硕士、博士、大专、专科、高中选择学历。',CONFLICTING_MAJORS:'同一专业同时出现在接受和排除范围。',JOB_TITLE_IN_USE:'该 BOSS 职位名称已绑定其他岗位。',SETTINGS_CHANGED:'配置已被其他窗口修改，请重新读取后保存。',INVALID_OR_EXPIRED_ASSESSMENT_URL:'请输入有效的公司 HTTPS Excel 链接，链接可能已过期。',ASSESSMENT_LINK_UNREACHABLE:'链接无法下载，请检查地址是否完整。',ASSESSMENT_DOWNLOAD_INVALID:'链接返回的不是有效的 Excel 下载内容。',INVALID_REQUEST_ORIGIN:'页面会话已更新，请刷新页面后重试。'};
-function banner(v){$('banner').textContent=v;$('banner').classList.add('visible');}
+let bannerTimer;
+function banner(v){
+ const element=$('banner');
+ clearTimeout(bannerTimer);
+ element.textContent=v;
+ element.classList.add('visible');
+ bannerTimer=setTimeout(()=>element.classList.remove('visible'),4200);
+}
 function showPage(name){pageName=name;for(const e of document.querySelectorAll('.page'))e.hidden=e.id!==name;for(const e of document.querySelectorAll('.nav')){e.classList.toggle('active',e.dataset.page===name);if(e.dataset.page===name)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');}$('page-title').textContent={overview:'概览与沟通',accounts:'账号管理',handoff:'人工待办',settings:'设置与问卷','ai-access':'AI 接入说明'}[name];if(name==='settings'){if(settingsRevision===null)loadSettings();if(workflowRevision===null)loadWorkflow();if(jobsRevision===null)loadJobs();}if(name==='accounts')loadAccounts();if(name==='handoff'&&data)renderHandoffs();if(name==='ai-access'&&!aiGuide)loadAiGuide();if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);}
 for(const e of document.querySelectorAll('.nav'))e.onclick=()=>showPage(e.dataset.page);$('open-settings').onclick=()=>showPage('settings');
 async function command(command,c,payload={}){
@@ -63,7 +70,9 @@ function contactRow(c){
  avatar.setAttribute('aria-hidden','true');
  const content=text('span','','contact-copy');
  const title=text('span','','contact-title');
- title.append(text('strong',c.name),text('span',c.jobTitle,'contact-job'));
+ title.append(text('strong',c.name));
+ if(c.aiReply)title.append(text('span','AI','origin-badge ai-origin'));
+ title.append(text('span',c.jobTitle,'contact-job'));
  const date=new Date(c.lastActivityAt);
  if(c.lastActivityAt&&Number.isFinite(date.getTime())){
    const options={timeZone:'Asia/Shanghai'};
@@ -181,7 +190,9 @@ function renderDetail(c){
  const back=text('button','‹ 返回列表','thread-back');
  back.onclick=backToList;
  const identity=text('div','','thread-identity');
- identity.append(text('h2',c.name),text('span',stageName(c),'thread-stage'));
+ identity.append(text('h2',c.name));
+ if(c.aiReply)identity.append(text('span','AI','origin-badge ai-origin'));
+ identity.append(text('span',stageName(c),'thread-stage'));
  const assessment=c.assessmentDetail,rows=assessment?.rows||[];
  header.append(back,identity,text('p',[c.jobTitle,c.platformName,c.accountName].filter(Boolean).join(' · '),'thread-job'));
  const education=rows.find(row=>row.label==='在线教育记录'||row.label==='教育经历');
@@ -240,9 +251,10 @@ function renderDetail(c){
  for(const m of c.messages||[]){
    const direction=['incoming','outgoing'].includes(m.direction)?m.direction:'system';
    const item=text('div','','thread-message '+direction);
-   const label=direction==='incoming'?c.name:direction==='outgoing'?'招聘方':'平台提示';
-   const meta=text('small',[label,m.observedTime].filter(Boolean).join(' · '));
-   if(direction==='outgoing'&&m.replySource)meta.append(text('span',m.replySource==='ai'?'AI回复':'人工回复','reply-origin'));
+   const label=direction==='incoming'?c.name:direction==='outgoing'?(c.accountName||'招聘方'):'平台提示';
+   const meta=text('small',label);
+   if(direction==='outgoing')meta.append(text('span',m.replySource==='ai'?'AI':m.replySource==='human'?'人工':'来源未确认','reply-origin'));
+   if(m.observedTime)meta.append(document.createTextNode(' · '+m.observedTime));
    item.append(meta,text('p',m.text||'非文本消息','message-body'));
    history.append(item);
  }
@@ -560,4 +572,16 @@ $('ai-base-url').oninput=updateAiPrompt;$('ai-credential-path').oninput=updateAi
 $('select-ai-prompt').onclick=()=>{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='已全选，请按 Ctrl+C（Mac 使用 Cmd+C）复制。';};
 $('copy-ai-prompt').onclick=async()=>{try{await navigator.clipboard.writeText($('ai-prompt').value);$('ai-copy-result').textContent='已复制，粘贴给 AI 工具即可。';}catch{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='浏览器未允许自动复制，已全选，请按 Ctrl+C（Mac 使用 Cmd+C）。';}};
 const initialPage=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(initialPage))showPage(initialPage);
+async function refreshRecovery(){
+ try{const r=await fetch('/api/recovery-status',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error();const status=await r.json();$('recovery-summary').textContent=status.message;$('service-recovery').classList.toggle('warn',status.state!=='ready');}
+ catch{$('recovery-summary').textContent='工作台连接中断。自动恢复正在检查，点击「运行与恢复」查看进度。';$('service-recovery').classList.add('warn');}
+}
+$('recover-service').onclick=async()=>{
+ const button=$('recover-service');button.disabled=true;button.setAttribute('aria-busy','true');
+ try{const r=await fetch('/api/monitor-status',{signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error();const result=await r.json();const active=(result.monitors||[]).filter(m=>m.selected);if(!active.length){banner('请先在账号管理中启用一个招聘账号。');showPage('accounts');return;}
+ for(const m of active)await monitorAction(m.profile,'recover');banner('已请求重新读取 BOSS 列表和聊天。请查看运行与恢复中的进度。');await refreshRecovery();}
+ catch{banner('主服务暂未响应，请打开「运行与恢复」恢复中心。');}
+ finally{button.disabled=false;button.removeAttribute('aria-busy');}
+};
+refreshRecovery();setInterval(refreshRecovery,5000);
 window.addEventListener('hashchange',()=>{const name=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(name))showPage(name);});
