@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {startMonitorWeb} from '../src/monitor-web.mjs';
+
+test('local model form preserves an omitted key and rejects stale edits and foreign endpoints',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'ai-settings-')),path=join(dir,'config.json');
+  const model={enabled:true,name:'demo',protocol:'openai-compatible',baseUrl:'https://example.test/v1',apiKey:'test-only-key'};
+  await writeFile(path,JSON.stringify({model,workflow:{prompt:'keep'}}));
+  const server=await startMonitorWeb({port:0,settingsPath:path});
+  t.after(async()=>{await new Promise(done=>server.close(done));await rm(dir,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+server.address().port,url=origin+'/api/ai-config';
+  const html=await(await fetch(origin)).text();
+  assert.ok(html.includes('id="ai-config-form"'));
+  const headers={origin,'Content-Type':'application/json','X-CSRF-Token':html.match(/name="csrf" content="([^"]+)"/)[1]};
+  assert.equal((await fetch(url)).status,403);
+  const view=await(await fetch(url,{headers})).json();
+  assert.ok(!JSON.stringify(view).includes(model.apiKey));
+  const input={...view.model,name:'updated',revision:view.revision,apiKey:''};
+  const save=data=>fetch(url,{method:'POST',headers,body:JSON.stringify(data)});
+  assert.equal((await save({...input,baseUrl:'https://other.test'})).status,400);
+  const result=await save(input);
+  assert.equal(result.status,200);
+  assert.ok(!(await result.text()).includes(model.apiKey));
+  assert.equal((await save(input)).status,409);
+  const disk=JSON.parse(await readFile(path));
+  assert.equal(disk.model.name,'updated');
+  assert.equal(disk.model.apiKey,model.apiKey);
+  assert.equal(disk.workflow.prompt,'keep');
+});

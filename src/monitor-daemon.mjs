@@ -286,6 +286,7 @@ export async function runMonitor({once = false, root = monitorRoot, config,
       if(config.model?.configFile){
         try{
           const latest=await applySkillConfig(config,projectRoot),before=assessmentRevision(config.assessment),revision=assessmentRevision(latest.assessment),workflowChanged=JSON.stringify(config.workflow||{})!==JSON.stringify(latest.workflow||{});
+          config={...config,model:latest.model};
           if(before!==revision||workflowChanged){
             config={...config,assessment:latest.assessment,workflow:latest.workflow};
             await store.transaction(s=>{
@@ -441,7 +442,7 @@ export async function runMonitor({once = false, root = monitorRoot, config,
           Object.assign(s.runtime, {health:transient ? 'waiting_stable_page' : 'disconnected', lastError:code, retryAt});
         });
       }
-      await store.transaction(s => { s.runtime.jobProfilesRevision=config.jobProfiles?.revision;s.runtime.heartbeatAt = iso();s.runtime.recentWindowHours=config.recentWindowHours||null;s.runtime.recentQueueCount=Object.values(s.conversations).filter(c=>c.admitted&&!c.human_handoff&&shouldInspectConversation(c,config)).length; if (s.controls.paused) s.runtime.health = 'paused'; });
+      await store.transaction(s => { s.runtime.modelReady=config.model.enabled&&getModelSettings(config).ready;s.runtime.jobProfilesRevision=config.jobProfiles?.revision;s.runtime.heartbeatAt = iso();s.runtime.recentWindowHours=config.recentWindowHours||null;s.runtime.recentQueueCount=Object.values(s.conversations).filter(c=>c.admitted&&!c.human_handoff&&shouldInspectConversation(c,config)).length; if (s.controls.paused) s.runtime.health = 'paused'; });
       await writeWorkbench(store.snapshot(), root);
       if (!once && !stopped) await delay(config.tickMs);
     } while (!once && !stopped);

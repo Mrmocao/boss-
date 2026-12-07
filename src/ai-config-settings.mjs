@@ -1,6 +1,7 @@
 import {readFile,writeFile,unlink} from 'node:fs/promises';
 import {dirname,resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {getModelSettings} from './monitor-model.mjs';
 import {renameWithRetry} from './monitor-store.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
@@ -43,11 +44,16 @@ export async function saveAiConfigSettings(path,input){
     const original=await readConfig(path),current=original.model||{};
     if(typeof input?.revision!=='string'||input.revision!==hashModel(current))fail('SETTINGS_CHANGED');
     const model=clean(input,current);
+    const settings=getModelSettings({model:{...model,source:'file'}});
+    if(settings.invalid)fail(settings.invalid);
+    if(model.enabled&&!settings.ready)fail('MODEL_FIELDS_REQUIRED');
+    if(current.apiKey&&model.baseUrl!==current.baseUrl&&!input.apiKey?.trim()&&model.baseUrl&&
+      URL.parse(current.baseUrl)?.origin!==new URL(model.baseUrl).origin)fail('NEW_KEY_REQUIRED');
     const latest=await readConfig(path);
     if(hashModel(latest.model||{})!==input.revision)fail('SETTINGS_CHANGED');
     const next={...latest,model:{...(latest.model||{}),...model}};
     const temp=resolve(dirname(path),`.ai-config-${randomUUID()}.tmp`);
-    try{await writeFile(temp,JSON.stringify(next,null,2)+'\n',{flag:'wx'});await renameWithRetry(temp,path);}
+    try{await writeFile(temp,JSON.stringify(next,null,2)+'\n',{flag:'wx',mode:0o600});await renameWithRetry(temp,path);}
     finally{await unlink(temp).catch(()=>{});}
     return {...await readAiConfigSettings(path),saved:true};
   });

@@ -400,3 +400,6 @@ h1 { font-size: 22px; }
   .screening-toggle { min-height: 44px; }
   .inbox-extras { grid-template-columns: 1fr; gap: 4px; }
 }
+
+#ai-config-form > input { display: block; width: 100%; }
+#ai-config-form .bar { margin-top: var(--space-5); }

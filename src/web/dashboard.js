@@ -1,7 +1,21 @@
 'use strict';
 const $=id=>document.getElementById(id),token=document.querySelector('meta[name="csrf"]').content;
 const labels={observing:'正在运行',stopped:'已停止',paused:'已暂停',disconnected:'页面未连接',waiting_stable_page:'等待页面稳定',waiting_reply:'等待回复',waiting_consent:'等待问卷意愿',screening:'核验资料',pending_information:'待核实资料',waiting_clarification:'等待补充资料',test_pending:'等待发题配置',waiting_email:'等待交卷',submission_incomplete:'材料未齐',awaiting_review:'待批改',human_review:'人工处理中',chatting:'合并消息中',draft_ready:'草稿待查看',blocked_config:'配置待补齐',rejected_screening:'已婉拒',declined_test:'已拒绝问卷',read_error:'收件检查失败，请核对邮箱配置和连接',awaiting_configuration:'等待邮箱配置',disabled:'未启用',connected:'连接正常',error:'连接或配置异常'};
-const monitorErrors={CDP_UNAVAILABLE:'专用浏览器未连接',CDP_TIMEOUT:'浏览器响应超时',NO_VERIFIED_RECRUITER_TARGET:'未找到已验证的招聘沟通页',NO_VERIFIED_RECRUITER_PAGE:'未找到招聘沟通页',ACCOUNT_CHANGED:'账号身份发生变化',ACCOUNT_UNVERIFIED:'账号页面未完成验证',LOGIN_SUSPECTED:'需要重新登录',PAGE_CHANGED:'页面已离开沟通页',BROWSER_RECOVERY_FAILED:'浏览器自动恢复失败'};
+const monitorErrors={
+ CDP_UNAVAILABLE:'专用浏览器未连接，请打开对应招聘账号的浏览器窗口。',
+ CDP_TIMEOUT:'浏览器响应超时，请检查浏览器窗口是否卡住。',
+ NO_VERIFIED_RECRUITER_TARGET:'未找到已验证的招聘沟通页，请在专用浏览器中打开 BOSS 招聘沟通页面并完成登录。',
+ NO_VERIFIED_RECRUITER_PAGE:'未找到招聘沟通页，请打开 BOSS 招聘沟通页面后刷新状态。',
+ ACCOUNT_CHANGED:'账号身份发生变化，请核对当前登录的招聘账号。',
+ ACCOUNT_UNVERIFIED:'账号页面尚未完成验证，请在账号管理中刷新状态。',
+ LOGIN_SUSPECTED:'系统检测到可能需要重新登录，请打开专用浏览器完成登录。',
+ PAGE_CHANGED:'浏览器已离开招聘沟通页，请返回 BOSS 沟通页面。',
+ BROWSER_RECOVERY_FAILED:'浏览器自动恢复失败，请打开运行与恢复查看详情。',
+ CONVERSATION_MISMATCH:'当前会话身份发生变化，系统已暂停发送并等待重新核验。',
+ DETAIL_IDENTITY_CHANGED:'聊天详情与候选人列表不一致，系统已暂停本轮处理。',
+ OBSERVER_RESET:'监控页面刚刚重新加载，系统已暂停自动处理，核对后可恢复。'
+};
+const monitorErrorText=code=>(monitorErrors[code]||'连接异常，请查看运行记录。')+'（'+code+'）';
 const text=(tag,value='',cls)=>{const e=document.createElement(tag);e.textContent=value??'—';if(cls)e.className=cls;return e;};
 const fmt=v=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'—';
 const truncate=(v,n=95)=>String(v||'').length>n?String(v).slice(0,n)+'…':String(v||'');
@@ -14,7 +28,7 @@ async function reportDraft(c,hasDraft){
 }
 function draftInput(c,value){drafts.set(c.key,value);const previous=draftReports.get(c.key);const hasDraft=!!value.trim();
  if(!previous||previous.hasDraft!==hasDraft||Date.now()-previous.at>15000){draftReports.set(c.key,{hasDraft,at:Date.now()});reportDraft(c,hasDraft).catch(e=>banner('草稿保护同步失败：'+e.message+'；请暂停自动处理后编辑。'));}}
-const errors={INVALID_JOB_PROFILE:'请检查岗位名称和各项要求。',INVALID_JOB_EDUCATION_OR_TITLE:'请填写职位名称，并从本科、硕士、博士、大专、专科、高中选择学历。',CONFLICTING_MAJORS:'同一专业同时出现在接受和排除范围。',JOB_TITLE_IN_USE:'该 BOSS 职位名称已绑定其他岗位。',SETTINGS_CHANGED:'配置已被其他窗口修改，请重新读取后保存。',INVALID_OR_EXPIRED_ASSESSMENT_URL:'请输入有效的公司 HTTPS Excel 链接，链接可能已过期。',ASSESSMENT_LINK_UNREACHABLE:'链接无法下载，请检查地址是否完整。',ASSESSMENT_DOWNLOAD_INVALID:'链接返回的不是有效的 Excel 下载内容。',INVALID_REQUEST_ORIGIN:'页面会话已更新，请刷新页面后重试。'};
+const errors={INVALID_BASE_URL:'请填写 HTTPS 接口地址，内网 HTTP 地址需启用对应选项。',MODEL_FIELDS_REQUIRED:'启用模型前请填写地址、模型名和密钥。',NEW_KEY_REQUIRED:'更换接口服务地址时，请重新填写该服务的密钥。',AI_CONFIG_READ_FAILED:'无法读取 AI 配置文件。',INVALID_AI_CONFIG:'请检查 AI 配置字段和数值范围。',INVALID_JOB_PROFILE:'请检查岗位名称和各项要求。',INVALID_JOB_EDUCATION_OR_TITLE:'请填写职位名称，并从本科、硕士、博士、大专、专科、高中选择学历。',CONFLICTING_MAJORS:'同一专业同时出现在接受和排除范围。',JOB_TITLE_IN_USE:'该 BOSS 职位名称已绑定其他岗位。',SETTINGS_CHANGED:'配置已被其他窗口修改，请重新读取后保存。',INVALID_OR_EXPIRED_ASSESSMENT_URL:'请输入有效的公司 HTTPS Excel 链接，链接可能已过期。',ASSESSMENT_LINK_UNREACHABLE:'链接无法下载，请检查地址是否完整。',ASSESSMENT_DOWNLOAD_INVALID:'链接返回的不是有效的 Excel 下载内容。',INVALID_REQUEST_ORIGIN:'页面会话已更新，请刷新页面后重试。'};
 let bannerTimer;
 function banner(v){
  const element=$('banner');
@@ -23,7 +37,7 @@ function banner(v){
  element.classList.add('visible');
  bannerTimer=setTimeout(()=>element.classList.remove('visible'),4200);
 }
-function showPage(name){pageName=name;for(const e of document.querySelectorAll('.page'))e.hidden=e.id!==name;for(const e of document.querySelectorAll('.nav')){e.classList.toggle('active',e.dataset.page===name);if(e.dataset.page===name)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');}$('page-title').textContent={overview:'概览与沟通',accounts:'账号管理',handoff:'人工待办',settings:'设置与问卷','ai-access':'AI 接入说明'}[name];if(name==='settings'){if(settingsRevision===null)loadSettings();if(workflowRevision===null)loadWorkflow();if(jobsRevision===null)loadJobs();}if(name==='accounts')loadAccounts();if(name==='handoff'&&data)renderHandoffs();if(name==='ai-access'&&!aiGuide)loadAiGuide();if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);}
+function showPage(name){pageName=name;for(const e of document.querySelectorAll('.page'))e.hidden=e.id!==name;for(const e of document.querySelectorAll('.nav')){e.classList.toggle('active',e.dataset.page===name);if(e.dataset.page===name)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');}$('page-title').textContent={overview:'概览与沟通',accounts:'账号管理',handoff:'人工待办',settings:'设置与问卷','ai-config':'AI 配置','ai-access':'AI 接入说明'}[name];if(name==='settings'){if(settingsRevision===null)loadSettings();if(workflowRevision===null)loadWorkflow();if(jobsRevision===null)loadJobs();}if(name==='ai-config'&&aiConfigRevision===null)loadAiConfig();if(name==='accounts')loadAccounts();if(name==='handoff'&&data)renderHandoffs();if(name==='ai-access'&&!aiGuide)loadAiGuide();if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);}
 for(const e of document.querySelectorAll('.nav'))e.onclick=()=>showPage(e.dataset.page);$('open-settings').onclick=()=>showPage('settings');
 async function command(command,c,payload={}){
  const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({command,platformId:c?.platformId,accountId:c?.accountId,conversationId:c?.id,...payload})});const result=await response.json();if(!response.ok)throw Error(errors[result.error]||result.error);banner('操作已排队，等待服务确认…');
@@ -274,7 +288,7 @@ function renderHandoffs(){const e=$('handoffs');if(e.contains(document.activeEle
  const review=c.handoff?.autoResumeBlocked?'发送或身份待核验，不能因超时恢复':c.handoff?.draftPresent?'有人工草稿，暂不自动接管':c.handoff?.replyQueued?'人工回复已排队':c.handoff?.autoReviewAt?'10分钟未回复后自动回检 · '+fmt(c.handoff.autoReviewAt):'等待符合规则的上下文';box.append(text('p',review,'sub'));if(c.handoff?.reviewReason)box.append(text('p','最近回检：'+c.handoff.reviewReason,'sub'));
  const history=document.createElement('details');history.append(text('summary','查看最近消息'));for(const m of c.messages||[])history.append(text('p',(m.direction==='incoming'?'候选人：':'招聘方：')+(m.text||''),'text'));box.append(history);const input=document.createElement('textarea');input.maxLength=1500;input.placeholder='输入核实后的回复';input.setAttribute('aria-label','回复 '+c.name);input.setAttribute('aria-describedby','handoff-guidance');input.value=drafts.get(c.key)||'';input.oninput=()=>draftInput(c,input.value);box.append(input);const actions=text('div','','bar');actions.append(action(c.handoff?.replyQueued?'回复已排队':'发送人工回复',async()=>{if(!input.value.trim())throw Error('请填写回复');const receipt=await command('human-reply',c,{text:input.value.trim(),fingerprint:c.fingerprint});if(receipt?.ok){drafts.delete(c.key);input.value='';}},true),action('清除草稿',async()=>{input.value='';drafts.delete(c.key);await reportDraft(c,false);banner('草稿已清除，10分钟后按规则回检。');}),action('恢复自动流程',()=>command('resume-conversation',c)));box.append(actions);e.append(box);}
 }
-function render(payload){data=payload;const rt=data.status.runtime||{},health=!data.status.running?'stopped':!data.status.responsive?'disconnected':rt.health;$('health').textContent=labels[health]||health;const dot=$('status-dot');dot.className='status-dot '+(['observing','connected'].includes(health)?'good':['disconnected','error'].includes(health)?'danger':'warn');$('updated').textContent='北京时间 '+fmt(data.checkedAt)+' · '+(rt.sendEnabled?'自动处理已启用':'草稿模式');$('connection').textContent=rt.lastError?'连接提示：'+rt.lastError:'';
+function render(payload){data=payload;const rt=data.status.runtime||{},health=!data.status.running?'stopped':!data.status.responsive?'disconnected':rt.health;$('health').textContent=labels[health]||health;const dot=$('status-dot');dot.className='status-dot '+(['observing','connected'].includes(health)?'good':['disconnected','error'].includes(health)?'danger':'warn');$('updated').textContent='北京时间 '+fmt(data.checkedAt)+' · '+(rt.sendEnabled?'自动处理已启用':'草稿模式');$('connection').textContent=rt.lastError?'连接提示：'+monitorErrorText(rt.lastError):'';
  const focusedMetric=document.activeElement?.dataset.metric;
  const metrics=[['今日新增','todayNew','首次纳入沟通','today'],['昨日新增','yesterdayNew','首次纳入沟通','yesterday'],['当前沟通','communicating','未结束的会话','active'],['待回复','pendingReply','候选人已来信','reply'],['待人工处理','humanReview','异常或配置待补齐','human'],['待批改','awaitingReview','材料齐备','awaiting_review']];$('metrics').replaceChildren(...metrics.map(([label,key,hint,filter])=>{const card=text('div','','metric'),button=document.createElement('button');button.title='查看'+label;button.dataset.metric=filter;button.append(text('span',label,'label'),document.createElement('br'),text('strong',data.metrics[key]),text('span',hint,'hint'));button.onclick=()=>{showPage('overview');$('stage-filter').value=filter;page=0;renderList();};card.append(button);return card;}));if(focusedMetric)Array.from($('metrics').querySelectorAll('button')).find(button=>button.dataset.metric===focusedMetric)?.focus({preventScroll:true});
  const handoffCount=data.metrics.humanReview||0;$('handoff-count').textContent=handoffCount;$('handoff-count').hidden=!handoffCount;
@@ -535,12 +549,12 @@ function syncSearchClear(){ $('clear-search').hidden=!$('search').value; }
 async function runHeaderCommand(id,name){const button=$(id);button.disabled=true;button.setAttribute('aria-busy','true');try{await command(name);}catch(e){banner(e.message);}finally{button.disabled=false;button.removeAttribute('aria-busy');}}
 for(const id of ['platform-filter','account-filter','stage-filter','search'])$(id).addEventListener(id==='search'?'input':'change',()=>{if(id==='search'&&pageName!=='overview')showPage('overview');page=0;renderList();if(id==='search')syncSearchClear();});$('clear-search').onclick=()=>{$('search').value='';syncSearchClear();page=0;renderList();$('search').focus();};$('previous').onclick=()=>{page--;renderList();};$('next').onclick=()=>{page++;renderList();};$('pause').onclick=()=>runHeaderCommand('pause','pause');$('resume').onclick=()=>runHeaderCommand('resume','resume');$('notify').onclick=async()=>{if(!('Notification'in window))return banner('浏览器不支持桌面通知');notify=(await Notification.requestPermission())==='granted';$('notify').textContent=notify?'提醒已开启':'权限未开启';};syncSearchClear();refresh();setInterval(refresh,2000);
 
-let aiGuide=null;
+let aiGuide=null,aiConfigRevision=null;
 let accountCache=[];
 function accountStateClass(status){return status==='connected'?'good':status==='logged_out'||status==='not_started'?'warn':'sub';}
 function monitorStateClass(status){return status==='observing'||status==='connected'?'good':status==='paused'?'warn':'sub';}
 async function monitorAction(profile,actionName){const r=await fetch(`/api/monitors/${encodeURIComponent(profile)}`,{method:'POST',headers:{Origin:location.origin,'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({action:actionName})});const body=await r.json();if(!r.ok)throw Error(body.error||'监控操作失败');banner(`${profile} 监控${actionName==='start'?'已启动':actionName==='stop'?'已停止':actionName==='pause'?'已暂停':'已恢复'}`);await loadAccounts();}
-function renderAccounts(accounts,monitors=[]){accountCache=accounts;const box=$('account-list');const monitorMap=new Map(monitors.map(item=>[item.profile,item]));box.replaceChildren();if(!accounts.length){box.append(text('p','还没有注册招聘账号。','empty'));return;}for(const a of accounts){const m=monitorMap.get(a.profile),card=text('div','','account-card');const info=document.createElement('div');info.append(text('strong',a.label||a.id),text('div',`${a.id} · 端口 ${a.port}`,'state'),text('div',a.displayName?`平台显示名：${a.displayName}`:'登录后自动核验','state'));if(m){const reason=m.lastError?monitorErrors[m.lastError]||m.lastError:m.recovery?.state==='recovering'?'正在自动恢复浏览器':m.recovery?.state==='recovery_failed'?'浏览器自动恢复失败':null;info.append(text('div',`自动监控：${m.running?(labels[m.health]||m.health):m.selected?'启动中':'未启动'}`,'state '+monitorStateClass(m.health)));if(reason)info.append(text('div',reason,'state warn'));}const right=text('div','','bar');right.append(text('span',labels[a.status]||a.status,'state '+accountStateClass(a.status)),action('编辑',()=>{editingAccountId=a.id;$('account-id').value=a.id;$('account-label').value=a.label||'';$('account-display').value=a.displayName||'';$('account-id').disabled=true;accountForm(true);}),action(a.status==='connected'?'刷新状态':'打开登录',async()=>{const endpoint=a.status==='connected'?`/api/accounts/${encodeURIComponent(a.id)}/refresh`:`/api/accounts/${encodeURIComponent(a.id)}/login`;const r=await fetch(endpoint,{method:'POST',headers:{'Origin':location.origin,'X-CSRF-Token':token}});const body=await r.json();if(!r.ok)throw Error(body.error||'账号操作失败');banner(a.status==='connected'?'账号状态已刷新':'专用登录窗口已打开，请完成登录后刷新状态');await loadAccounts();}));if(m?.running){right.append(action('暂停监控',()=>monitorAction(a.profile,'pause')),action('停止监控',()=>monitorAction(a.profile,'stop')));if(m.health==='paused')right.append(action('恢复运行',()=>monitorAction(a.profile,'resume'),true));}else if(m){right.append(action('启动监控',()=>monitorAction(a.profile,'start'),true));}card.append(info,right);box.append(card);}}
+function renderAccounts(accounts,monitors=[]){accountCache=accounts;const box=$('account-list');const monitorMap=new Map(monitors.map(item=>[item.profile,item]));box.replaceChildren();if(!accounts.length){box.append(text('p','还没有注册招聘账号。','empty'));return;}for(const a of accounts){const m=monitorMap.get(a.profile),card=text('div','','account-card');const info=document.createElement('div');info.append(text('strong',a.label||a.id),text('div',`${a.id} · 端口 ${a.port}`,'state'),text('div',a.displayName?`平台显示名：${a.displayName}`:'登录后自动核验','state'));if(m){const reason=m.lastError?monitorErrorText(m.lastError):m.recovery?.state==='recovering'?'正在自动恢复浏览器':m.recovery?.state==='recovery_failed'?'浏览器自动恢复失败':null;info.append(text('div',`自动监控：${m.running?(labels[m.health]||m.health):m.selected?'启动中':'未启动'}`,'state '+monitorStateClass(m.health)));if(reason)info.append(text('div',reason,'state warn'));}const right=text('div','','bar');right.append(text('span',labels[a.status]||a.status,'state '+accountStateClass(a.status)),action('编辑',()=>{editingAccountId=a.id;$('account-id').value=a.id;$('account-label').value=a.label||'';$('account-display').value=a.displayName||'';$('account-id').disabled=true;accountForm(true);}),action(a.status==='connected'?'刷新状态':'打开登录',async()=>{const endpoint=a.status==='connected'?`/api/accounts/${encodeURIComponent(a.id)}/refresh`:`/api/accounts/${encodeURIComponent(a.id)}/login`;const r=await fetch(endpoint,{method:'POST',headers:{'Origin':location.origin,'X-CSRF-Token':token}});const body=await r.json();if(!r.ok)throw Error(body.error||'账号操作失败');banner(a.status==='connected'?'账号状态已刷新':'专用登录窗口已打开，请完成登录后刷新状态');await loadAccounts();}));if(m?.running){right.append(action('暂停监控',()=>monitorAction(a.profile,'pause')),action('停止监控',()=>monitorAction(a.profile,'stop')));if(m.health==='paused')right.append(action('恢复运行',()=>monitorAction(a.profile,'resume'),true));}else if(m){right.append(action('启动监控',()=>monitorAction(a.profile,'start'),true));}card.append(info,right);box.append(card);}}
 async function loadAccounts(){try{const [accountsResponse,monitorResponse]=await Promise.all([fetch('/api/accounts',{headers:{'X-CSRF-Token':token},cache:'no-store'}),fetch('/api/monitor-status',{cache:'no-store'})]);const d=await accountsResponse.json(),m=await monitorResponse.json();if(!accountsResponse.ok)throw Error(d.error||'账号读取失败');renderAccounts(d.accounts||[],monitorResponse.ok?m.monitors||[]:[]);}catch(e){$('account-list').replaceChildren(text('p','账号状态读取失败：'+e.message,'empty'));}}
 function accountForm(show){$('account-form').hidden=!show;$('account-result').textContent='';if(!show){editingAccountId=null;$('account-id').value='';$('account-label').value='';$('account-display').value='';$('account-id').disabled=false;}}
 async function watchLogin(id){for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));try{const r=await fetch(`/api/accounts/${encodeURIComponent(id)}/refresh`,{method:'POST',headers:{Origin:location.origin,'X-CSRF-Token':token}});const d=await r.json();await loadAccounts();if(r.ok&&d.status==='connected'){banner(`账号 ${d.displayName||id} 已登录并完成绑定。`);return;}}catch{}}banner('仍未检测到招聘页面登录，请完成扫码后在账号管理中刷新。');}
@@ -548,6 +562,38 @@ async function beginAddAccount(){const button=$('add-account');button.disabled=t
 $('add-account').onclick=beginAddAccount;$('cancel-account').onclick=()=>accountForm(false);
 $('save-account').onclick=async()=>{const id=$('account-id').value.trim(),label=$('account-label').value.trim(),displayName=$('account-display').value.trim();const button=$('save-account');button.disabled=true;try{const endpoint=editingAccountId?`/api/accounts/${encodeURIComponent(editingAccountId)}`:'/api/accounts';const r=await fetch(endpoint,{method:editingAccountId?'PATCH':'POST',headers:{Origin:location.origin,'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({id,label,displayName})});const d=await r.json();if(!r.ok)throw Error(d.error||'账号保存失败');$('account-result').textContent='保存成功。';accountForm(false);await loadAccounts();}catch(e){$('account-result').textContent=e.message;}finally{button.disabled=false;}};
 $('refresh-accounts').onclick=loadAccounts;
+$('ai-config-reload').onclick=loadAiConfig;
+async function loadAiConfig(){
+ $('save-ai-config').disabled=true;
+ try{
+  const r=await fetch('/api/ai-config',{headers:{'X-CSRF-Token':token},cache:'no-store'});
+  const view=await r.json();if(!r.ok)throw Error(errors[view.error]||view.error);
+  aiConfigRevision=view.revision;
+  $('save-ai-config').disabled=false;
+  $('ai-api-key').value='';
+  $('ai-enabled').checked=view.model.enabled;
+  $('ai-base-url-config').value=view.model.baseUrl;
+  $('ai-model-name').value=view.model.name;
+  $('ai-timeout').value=view.model.timeoutMs;
+  $('ai-private-http').checked=view.model.allowPrivateHttp;
+  $('ai-key-status').textContent=view.model.apiKeyConfigured?'当前密钥已配置，留空保存时保留现有密钥。':'当前未配置模型密钥。';
+  $('ai-config-result').textContent='';
+ }catch(e){$('ai-config-result').textContent='读取失败：'+e.message;}
+}
+$('ai-config-form').onsubmit=async event=>{
+ event.preventDefault();const button=$('save-ai-config');if(!aiConfigRevision)return;
+ button.disabled=true;$('ai-config-result').textContent='正在保存…';
+ try{
+  const r=await fetch('/api/ai-config',{method:'POST',headers:{Origin:location.origin,'Content-Type':'application/json','X-CSRF-Token':token},
+   body:JSON.stringify({revision:aiConfigRevision,enabled:$('ai-enabled').checked,baseUrl:$('ai-base-url-config').value,
+    name:$('ai-model-name').value,apiKey:$('ai-api-key').value,timeoutMs:Number($('ai-timeout').value),
+    allowPrivateHttp:$('ai-private-http').checked})});
+  const view=await r.json();if(!r.ok)throw Error(errors[view.error]||view.error);
+  aiConfigRevision=view.revision;$('ai-api-key').value='';$('ai-key-status').textContent=view.model.apiKeyConfigured?'模型密钥已保存，页面不会回显密钥。':'当前未配置模型密钥。';
+  $('ai-config-result').textContent='AI 配置已保存，运行中的服务会自动重新读取。';
+ }catch(e){$('ai-config-result').textContent='保存失败：'+e.message;}
+ finally{button.disabled=false;}
+};
 async function loadAiGuide(){
  try{const r=await fetch('/api/ai-guide',{cache:'no-store'});if(!r.ok)throw Error('说明加载失败，请稍后重试');aiGuide=await r.json();$('ai-base-url').value=aiGuide.localBaseUrl;$('ai-credential-path').value=aiGuide.localCredentialPath;
  $('ai-routes').replaceChildren(...aiGuide.routes.map(route=>{const e=text('div','','guide-route');e.append(text('code','GET '+route.path),text('span',route.description));return e;}));
@@ -571,7 +617,7 @@ $('ai-mode').onchange=()=>{if(!aiGuide)return;const remote=$('ai-mode').value===
 $('ai-base-url').oninput=updateAiPrompt;$('ai-credential-path').oninput=updateAiPrompt;
 $('select-ai-prompt').onclick=()=>{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='已全选，请按 Ctrl+C（Mac 使用 Cmd+C）复制。';};
 $('copy-ai-prompt').onclick=async()=>{try{await navigator.clipboard.writeText($('ai-prompt').value);$('ai-copy-result').textContent='已复制，粘贴给 AI 工具即可。';}catch{$('ai-prompt').focus();$('ai-prompt').select();$('ai-copy-result').textContent='浏览器未允许自动复制，已全选，请按 Ctrl+C（Mac 使用 Cmd+C）。';}};
-const initialPage=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(initialPage))showPage(initialPage);
+const initialPage=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-config','ai-access'].includes(initialPage))showPage(initialPage);
 async function refreshRecovery(){
  try{const r=await fetch('/api/recovery-status',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error();const status=await r.json();$('recovery-summary').textContent=status.message;$('service-recovery').classList.toggle('warn',status.state!=='ready');}
  catch{$('recovery-summary').textContent='工作台连接中断。自动恢复正在检查，点击「运行与恢复」查看进度。';$('service-recovery').classList.add('warn');}
@@ -584,4 +630,4 @@ $('recover-service').onclick=async()=>{
  finally{button.disabled=false;button.removeAttribute('aria-busy');}
 };
 refreshRecovery();setInterval(refreshRecovery,5000);
-window.addEventListener('hashchange',()=>{const name=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-access'].includes(name))showPage(name);});
+window.addEventListener('hashchange',()=>{const name=location.hash.slice(1);if(['overview','accounts','handoff','settings','ai-config','ai-access'].includes(name))showPage(name);});

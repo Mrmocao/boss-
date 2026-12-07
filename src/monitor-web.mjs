@@ -81,6 +81,12 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
     if(id==null||id===defaultAccount)return root;
     return typeof id==='string'&&Object.hasOwn(monitorRoots,id)?monitorRoots[id]:null;
   }
+  let settingsWrite=Promise.resolve();
+  function saveSettings(write){
+    const result=settingsWrite.then(write);
+    settingsWrite=result.catch(()=>{});
+    return result;
+  }
   const token=randomBytes(24).toString('hex');
   const server=createServer(async(req,res)=>{
     const origin=`http://127.0.0.1:${server.address().port}`;
@@ -178,7 +184,7 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
       if(req.url==='/api/workflow'&&['GET','POST'].includes(req.method)){
         if(req.headers['x-csrf-token']!==token)return json(403,{error:'INVALID_REQUEST_ORIGIN'});const path=settingsPath||await resolveSkillConfig();
         if(req.method==='GET')return json(200,await readWorkflowSettings(path));if(req.headers.origin!==origin||!req.headers['content-type']?.startsWith('application/json'))return json(403,{error:'INVALID_REQUEST_ORIGIN'});
-        let body='';for await(const chunk of req)body+=chunk;if(body.length>30000)return json(413,{error:'REQUEST_TOO_LARGE'});return json(200,await saveWorkflowSettings(path,JSON.parse(body)));
+        let body='';for await(const chunk of req)body+=chunk;if(body.length>30000)return json(413,{error:'REQUEST_TOO_LARGE'});return json(200,await saveSettings(()=>saveWorkflowSettings(path,JSON.parse(body))));
       }
       if(req.url==='/api/job-profiles'&&['GET','POST'].includes(req.method)){
         if(req.headers['x-csrf-token']!==token)return json(403,{error:'INVALID_REQUEST_ORIGIN'});
@@ -203,7 +209,7 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         if(req.headers.origin!==origin||!req.headers['content-type']?.startsWith('application/json'))return json(403,{error:'INVALID_REQUEST_ORIGIN'});
         let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>12000)return json(413,{error:'REQUEST_TOO_LARGE'});chunks.push(chunk);}
         let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return json(400,{error:'INVALID_JSON'});}
-        try{return json(200,await saveAssessmentSettings(path,input,verifyDownload?{verify:verifyDownload}:{}));}
+        try{return json(200,await saveSettings(()=>saveAssessmentSettings(path,input,verifyDownload?{verify:verifyDownload}:{})));}
         catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'SETTINGS_SAVE_FAILED'});}
       }
       if(req.url==='/api/ai-config'&&['GET','POST'].includes(req.method)){
@@ -211,8 +217,13 @@ export async function startMonitorWeb({port=19336,root=monitorRoot,monitorRoots=
         const path=settingsPath||await resolveSkillConfig();
         if(req.method==='GET')return json(200,await readAiConfigSettings(path));
         if(req.headers.origin!==origin||!req.headers['content-type']?.startsWith('application/json'))return json(403,{error:'INVALID_REQUEST_ORIGIN'});
-        let body='';for await(const chunk of req)body+=chunk;if(body.length>12000)return json(413,{error:'REQUEST_TOO_LARGE'});
-        try{return json(200,await saveAiConfigSettings(path,JSON.parse(body)));}
+        const chunks=[];let size=0;
+        for await(const chunk of req){
+          size+=chunk.length;
+          if(size>12000)return json(413,{error:'REQUEST_TOO_LARGE'});
+          chunks.push(chunk);
+        }
+        try{return json(200,await saveSettings(()=>saveAiConfigSettings(path,JSON.parse(Buffer.concat(chunks).toString('utf8')))));}
         catch(e){return json(e.code==='SETTINGS_CHANGED'?409:400,{error:e.code||'AI_CONFIG_SAVE_FAILED'});}
       }
       if(req.method==='GET'&&/^\/api\/receipts\/[a-f0-9-]{36}$/.test(requestUrl.pathname)){
